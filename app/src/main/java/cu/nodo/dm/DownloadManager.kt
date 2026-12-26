@@ -168,6 +168,7 @@ object Manager {
                 j.error = (e.javaClass.simpleName + ": " + (e.message ?: "")).take(160)
                 maybeRetry(j)
             } finally {
+                if (j.state != State.DONE) count(j)
                 j.speed = 0.0
                 j.busy = false
                 if (j.again) { j.again = false; j.state = State.QUEUED; j.error = "" }
@@ -237,6 +238,7 @@ object Manager {
         if (j.total > 0 && fin.exists() && fin.length() == j.total) { if (md5ok(j, fin)) finish(j, fin) else badFile(j, fin); return }
 
         j.state = State.DOWNLOAD
+        j.counted = bytesOf(j)
         val brake: (Int) -> Unit = { Rate.take(it) }
 
         if (j.ranges && j.total > 4L * 1024 * 1024 && j.threads > 1) {
@@ -259,6 +261,7 @@ object Manager {
             }
             val tick = Thread { while (hs.any { it.isAlive }) { tickProgress(j); Thread.sleep(600) } }.apply { start() }
             hs.forEach { it.join() }; tick.join()
+            count(j)
             if (j.cancel.get()) { j.state = State.CANCELLED; return }
             if (j.pause.get()) { j.state = State.PAUSED; return }
             for (i in 0 until n) {
@@ -280,8 +283,9 @@ object Manager {
             val have = if (part.exists()) part.length() else 0L
             val tick = Thread { while (j.active && !j.cancel.get() && !j.pause.get()) { tickProgress(j); Thread.sleep(600) } }.apply { start() }
             if (j.ranges && have > 0 && j.total > have) Net.range(j.url, have, j.total - 1, part, ip, ins, j, brake)
-            else { if (have > 0) part.delete(); Net.full(j.url, part, ip, ins, j, brake) }
+            else { if (have > 0) { part.delete(); j.counted = 0 }; Net.full(j.url, part, ip, ins, j, brake) }
             tick.join()
+            count(j)
             if (j.cancel.get()) { j.state = State.CANCELLED; return }
             if (j.pause.get()) { j.state = State.PAUSED; return }
             part.renameTo(fin)
@@ -305,7 +309,13 @@ object Manager {
         return md.digest().joinToString("") { "%02x".format(it) } == j.etag
     }
 
+    @Synchronized private fun count(j: Job) {
+        val n = bytesOf(j)
+        if (n > j.counted) { Prefs.addUsed(n - j.counted); j.counted = n }
+    }
+
     private fun tickProgress(j: Job) {
+        count(j)
         j.done = bytesOf(j)
         val now = System.currentTimeMillis()
         val prev = lastTick[j.id]

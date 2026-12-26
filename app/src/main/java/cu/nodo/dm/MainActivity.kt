@@ -75,7 +75,7 @@ class MainActivity : AppCompatActivity() {
         b.btnNew.setOnClickListener {
             val show = b.adder.visibility != View.VISIBLE
             b.adder.visibility = if (show) View.VISIBLE else View.GONE
-            b.btnNew.text = if (show) "Cerrar" else "+ Nueva"
+            b.btnNew.text = if (show) "Cerrar" else "Nueva"
         }
         b.btnAdd.setOnClickListener {
             val raw = b.etUrl.text.toString()
@@ -98,6 +98,7 @@ class MainActivity : AppCompatActivity() {
         b.btnSort.setOnClickListener { Prefs.sort = (Prefs.sort + 1) % 4; refresh(); toast(sortName()) }
         b.chipAll.setOnClickListener { filter = 0; refresh() }
         b.chipActive.setOnClickListener { filter = 1; refresh() }
+        b.chipQueue.setOnClickListener { filter = 3; refresh() }
         b.chipDone.setOnClickListener { filter = 2; refresh() }
         b.btnPauseAll.setOnClickListener { Manager.pauseAll(); toast("Todo en pausa") }
         b.btnResumeAll.setOnClickListener { Manager.resumeAll(); toast("Reanudado") }
@@ -144,13 +145,22 @@ class MainActivity : AppCompatActivity() {
             it.backgroundTintList = android.content.res.ColorStateList.valueOf(p.accent); it.setTextColor(0xFFFFFFFF.toInt())
         }
         Theme.tint(b.btnPaste, p.accent); Theme.tint(b.btnSettings, p.text); Theme.tint(b.btnImport, p.text)
-        listOf(b.chipAll, b.chipActive, b.chipDone).forEachIndexed { i, v ->
-            v.setTextColor(if (filter == i) p.accent else p.muted)
-            v.strokeColor = android.content.res.ColorStateList.valueOf(if (filter == i) p.accent else p.line)
-        }
+        paintTabs(p)
         Theme.tint(b.btnSort, p.text)
         Theme.tint(b.btnPauseAll, p.warn); Theme.tint(b.btnResumeAll, p.ok); Theme.tint(b.btnClear, p.muted)
+        fun tint(c: Int) = android.content.res.ColorStateList.valueOf(c)
+        b.btnImport.iconTint = tint(p.text); b.btnSettings.iconTint = tint(p.text)
+        b.btnPauseAll.iconTint = tint(p.warn); b.btnResumeAll.iconTint = tint(p.ok)
+        b.btnClear.iconTint = tint(p.muted); b.btnNew.iconTint = tint(0xFFFFFFFF.toInt())
         adapter.notifyDataSetChanged()
+    }
+
+    private fun paintTabs(p: Pal) {
+        listOf(b.chipAll to 0, b.chipActive to 1, b.chipQueue to 3, b.chipDone to 2).forEach { (v, f) ->
+            v.setTextColor(if (filter == f) p.accent else p.muted)
+            v.backgroundTintList = android.content.res.ColorStateList.valueOf(
+                if (filter == f) (p.accent and 0x00FFFFFF) or 0x26000000 else 0)
+        }
     }
 
     private fun askPermissions() {
@@ -167,8 +177,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun refresh() {
         var list = Manager.all()
-        if (filter == 1) list = list.filter { it.active || it.state == State.QUEUED }
+        if (filter == 1) list = list.filter { it.active }
         if (filter == 2) list = list.filter { it.state == State.DONE }
+        if (filter == 3) list = list.filter { !it.active && it.state != State.DONE }
         if (query.isNotBlank()) list = list.filter { it.name.contains(query, true) || it.url.contains(query, true) }
         list = when (Prefs.sort) {
             1 -> list.sortedBy { it.createdAt }
@@ -183,15 +194,12 @@ class MainActivity : AppCompatActivity() {
         else adapter.notifyDataSetChanged()
         shown = now
         b.tvEmpty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
-        b.tvNode.text = Prefs.ip
+        b.tvNode.text = "${Prefs.ip}\nHoy: ${Util.size(Prefs.usedToday())}"
         b.tvActive.text = "${Manager.activeCount()} activas"
         b.tvSpeed.text = Util.speed(Manager.totalSpeed())
         b.tvDone.text = "${Manager.all().count { it.state == State.DONE }} listas"
         val p = Theme.cur()
-        listOf(b.chipAll, b.chipActive, b.chipDone).forEachIndexed { i, v ->
-            v.setTextColor(if (filter == i) p.accent else p.muted)
-            v.strokeColor = android.content.res.ColorStateList.valueOf(if (filter == i) p.accent else p.line)
-        }
+        paintTabs(p)
     }
 
     private fun confirmDelete(j: Job) {

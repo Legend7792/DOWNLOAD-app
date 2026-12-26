@@ -1,9 +1,9 @@
-<LinearLayout android:id="@+id/root" android:layout_width="match_parent" android:layout_height="match_parent" xmlns:android="http://schemas.android.com/apk/res/android" android:orientation="vertical">
+<LinearLayout android:id="@+id/root" android:layout_width="match_parent" android:layout_height="match_parent" xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto" android:orientation="vertical">
 <LinearLayout android:id="@+id/header" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:padding="16dp">
 <TextView android:id="@+id/tvTitle" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Nodo DM" android:textSize="22sp" android:textStyle="bold"/>
 <TextView android:id="@+id/tvNode" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="11sp"/>
-<com.google.android.material.button.MaterialButton android:id="@+id/btnImport" android:layout_width="wrap_content" android:layout_height="44dp" style="@style/Widget.MaterialComponents.Button.TextButton" android:minWidth="0dp" android:text="Importar" />
-<com.google.android.material.button.MaterialButton android:id="@+id/btnSettings" android:layout_width="wrap_content" android:layout_height="44dp" style="@style/Widget.MaterialComponents.Button.TextButton" android:minWidth="0dp" android:text="⚙" android:textSize="20sp"/>
+<com.google.android.material.button.MaterialButton android:id="@+id/btnImport" android:layout_width="wrap_content" android:layout_height="44dp" style="@style/Widget.MaterialComponents.Button.TextButton" android:minWidth="0dp" android:text="" app:icon="@drawable/ic_import" app:iconGravity="textStart" app:iconPadding="0dp" android:contentDescription="Importar" />
+<com.google.android.material.button.MaterialButton android:id="@+id/btnSettings" android:layout_width="wrap_content" android:layout_height="44dp" style="@style/Widget.MaterialComponents.Button.TextButton" android:minWidth="0dp" android:text="" app:icon="@drawable/ic_tune" app:iconGravity="textStart" app:iconPadding="0dp" android:contentDescription="Ajustes"/>
 </LinearLayout>
 <LinearLayout  android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:paddingHorizontal="8dp" android:paddingTop="10dp">
 <TextView android:id="@+id/tvActive" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:padding="12dp" android:layout_marginHorizontal="4dp" android:textSize="14sp" android:textStyle="bold"/>
@@ -12,9 +12,10 @@
 </LinearLayout>
 <EditText android:id="@+id/etSearch" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_margin="12dp" android:padding="12dp" android:singleLine="true" android:textSize="14sp" android:hint="Buscar descargas…"/>
 <LinearLayout  android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:paddingHorizontal="8dp">
-<com.google.android.material.button.MaterialButton android:id="@+id/chipAll" android:layout_width="0dp" android:layout_height="40dp" style="@style/Widget.MaterialComponents.Button.OutlinedButton" android:minWidth="0dp" android:layout_weight="1" android:layout_marginHorizontal="4dp" android:text="Todas" />
-<com.google.android.material.button.MaterialButton android:id="@+id/chipActive" android:layout_width="0dp" android:layout_height="40dp" style="@style/Widget.MaterialComponents.Button.OutlinedButton" android:minWidth="0dp" android:layout_weight="1" android:layout_marginHorizontal="4dp" android:text="Activas" />
-<com.google.android.material.button.MaterialButton android:id="@+id/chipDone" android:layout_width="0dp" android:layout_height="40dp" style="@style/Widget.MaterialComponents.Button.OutlinedButton" android:minWidth="0dp" android:layout_weight="1" android:layout_marginHorizontal="4dp" android:text="Listas" />
+<com.google.android.material.button.MaterialButton android:id="@+id/chipAll" android:layout_width="0dp" android:layout_height="40dp" style="@style/Widget.MaterialComponents.Button.TextButton" android:minWidth="0dp" android:layout_weight="1" android:paddingHorizontal="0dp" android:textSize="12sp" android:text="Todas" />
+<com.google.android.material.button.MaterialButton android:id="@+id/chipActive" android:layout_width="0dp" android:layout_height="40dp" style="@style/Widget.MaterialComponents.Button.TextButton" android:minWidth="0dp" android:layout_weight="1" android:paddingHorizontal="0dp" android:textSize="12sp" android:text="Bajando" />
+<com.google.android.material.button.MaterialButton android:id="@+id/chipQueue" android:layout_width="0dp" android:layout_height="40dp" style="@style/Widget.MaterialComponents.Button.TextButton" android:minWidth="0dp" android:layout_weight="1" android:paddingHorizontal="0dp" android:textSize="12sp" android:text="En cola" />
+<com.google.android.material.button.MaterialButton android:id="@+id/chipDone" android:layout_width="0dp" android:layout_height="40dp" style="@style/Widget.MaterialComponents.Button.TextButton" android:minWidth="0dp" android:layout_weight="1" android:paddingHorizontal="0dp" android:textSize="12sp" android:text="Listas" />
 <com.google.android.material.button.MaterialButton android:id="@+id/btnSort" android:layout_width="wrap_content" android:layout_height="40dp" style="@style/Widget.MaterialComponents.Button.TextButton" android:minWidth="0dp" android:text="⇅" />
 </LinearLayout>
 <FrameLayout  android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" >
@@ -31,10 +32,10 @@
 </LinearLayout>
 </LinearLayout>
 <LinearLayout  android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:padding="8dp">
-<com.google.android.material.button.MaterialButton android:id="@+id/btnPauseAll" android:layout_width="wrap_content" android:layout_height="48dp" style="@style/Widget.MaterialComponents.Button.TextButton" android:minWidth="0dp" android:text="⏸ Todo" />
-<com.google.android.material.button.MaterialButton android:id="@+id/btnResumeAll" android:layout_width="wrap_content" android:layout_height="48dp" style="@style/Widget.MaterialComponents.Button.TextButton" android:minWidth="0dp" android:text="▶ Todo" />
-<com.google.android.material.button.MaterialButton android:id="@+id/btnClear" android:layout_width="wrap_content" android:layout_height="48dp" style="@style/Widget.MaterialComponents.Button.TextButton" android:minWidth="0dp" android:text="🧹 Limpiar" />
+<com.google.android.material.button.MaterialButton android:id="@+id/btnPauseAll" android:layout_width="wrap_content" android:layout_height="48dp" style="@style/Widget.MaterialComponents.Button.TextButton" android:minWidth="0dp" android:text="Todo" app:icon="@drawable/ic_pause" app:iconGravity="textStart" app:iconPadding="6dp" />
+<com.google.android.material.button.MaterialButton android:id="@+id/btnResumeAll" android:layout_width="wrap_content" android:layout_height="48dp" style="@style/Widget.MaterialComponents.Button.TextButton" android:minWidth="0dp" android:text="Todo" app:icon="@drawable/ic_play" app:iconGravity="textStart" app:iconPadding="6dp" />
+<com.google.android.material.button.MaterialButton android:id="@+id/btnClear" android:layout_width="wrap_content" android:layout_height="48dp" style="@style/Widget.MaterialComponents.Button.TextButton" android:minWidth="0dp" android:text="Limpiar" app:icon="@drawable/ic_clear" app:iconGravity="textStart" app:iconPadding="6dp" />
 <View  android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
-<com.google.android.material.button.MaterialButton android:id="@+id/btnNew" android:layout_width="wrap_content" android:layout_height="52dp" android:text="+ Nueva" />
+<com.google.android.material.button.MaterialButton android:id="@+id/btnNew" android:layout_width="wrap_content" android:layout_height="52dp" android:text="Nueva" app:icon="@drawable/ic_add" app:iconGravity="textStart" app:iconPadding="6dp" />
 </LinearLayout>
 </LinearLayout>

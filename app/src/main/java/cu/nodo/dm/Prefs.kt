@@ -48,6 +48,16 @@ object Prefs {
         get() = sp().getString("folder", "") ?: ""
         set(v) { sp().edit().putString("folder", v).apply() }
 
+    private fun today() = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date())
+
+    fun usedToday(): Long = if (sp().getString("day", "") == today()) sp().getLong("used", 0) else 0
+
+    @Synchronized fun addUsed(n: Long) {
+        if (n <= 0) return
+        val total = usedToday() + n
+        sp().edit().putString("day", today()).putLong("used", total).apply()
+    }
+
     var sort: Int
         get() = sp().getInt("sort", 0)
         set(v) { sp().edit().putInt("sort", v).apply() }
