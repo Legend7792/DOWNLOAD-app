@@ -58,6 +58,12 @@ object Prefs {
         sp().edit().putString("day", today()).putLong("used", total).apply()
     }
 
+    fun history(): Set<String> = sp().getStringSet("done", emptySet()) ?: emptySet()
+
+    @Synchronized fun remember(hashes: Collection<String>) {
+        if (hashes.isNotEmpty()) sp().edit().putStringSet("done", HashSet(history()).apply { addAll(hashes) }).apply()
+    }
+
     var sort: Int
         get() = sp().getInt("sort", 0)
         set(v) { sp().edit().putInt("sort", v).apply() }

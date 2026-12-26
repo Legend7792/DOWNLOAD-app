@@ -110,10 +110,14 @@ object Manager {
         shNames.putAll(Util.parseSh(text))
         var added = 0
         var named = 0
+        var skipped = 0
+        Prefs.remember(text.lines().filter { it.startsWith("# ya ") }.map { it.substring(5).trim() })
+        val known = Prefs.history()
         val base = System.currentTimeMillis()
         text.split('\n', '\r').forEach { line ->
             val url = Util.extract(line)
-            if (url.isNotEmpty() && add(line, shNames[Util.hashOf(url)] ?: "", false, base + added) == null) added++
+            if (url.isNotEmpty() && Util.hashOf(url) in known) skipped++
+            else if (url.isNotEmpty() && add(line, shNames[Util.hashOf(url)] ?: "", false, base + added) == null) added++
         }
         all().forEach { j ->
             val n = shNames[Util.hashOf(j.url)]
@@ -125,6 +129,7 @@ object Manager {
         }
         if (added > 0) { DownloadService.start(ctx); pump() }
         persist(); fire()
+        if (skipped > 0) return "$added añadidos · $skipped omitidos (ya descargados)"
         return if (added == 0 && named == 0) "No encontré enlaces ni nombres que coincidan"
         else "$added añadidos · $named con nombre del .sh"
     }
@@ -187,7 +192,8 @@ object Manager {
     private fun maybeRetry(j: Job) {
         if (j.cancel.get() || j.pause.get()) return
         val net = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
-        if (net.activeNetwork == null) {
+        val redCaida = Regex("^(SocketTimeout|Connect|UnknownHost|NoRouteToHost|Socket)Exception").containsMatchIn(j.error)
+        if (net.activeNetwork == null || redCaida) {
             if (j.offlineSince == 0L) j.offlineSince = System.currentTimeMillis()
             if (System.currentTimeMillis() - j.offlineSince > 600_000) {
                 j.state = State.PAUSED; j.error = "Sin conexión: toca Reanudar"; return
@@ -208,7 +214,7 @@ object Manager {
 
     fun stopIfIdle() { if (activeCount() == 0 && queuedCount() == 0) DownloadService.stop(ctx) }
 
-    fun exportText(): String = all().joinToString("\n") {
+    fun exportText(): String = Prefs.history().joinToString("") { "# ya $it\n" } + all().joinToString("\n") {
         it.url + "\nren '" + Util.hashOf(it.url) + "' '" + it.name.replace("'", "'\\''") + "'"
     }
 
@@ -226,6 +232,22 @@ object Manager {
         jobs.remove(id); persist(); fire()
         ctx.getSystemService(NotificationManager::class.java).cancel(id.hashCode())
         if (activeCount() == 0 && queuedCount() == 0) DownloadService.stop(ctx)
+    }
+
+    /** Borrada mientras se guardaba: quita también el archivo recién creado. */
+    private fun deleteSaved(saved: String) {
+        try {
+            val uri = Uri.parse(saved)
+            if (uri.scheme == "file") File(uri.path ?: return).delete()
+            else if (DocumentsContract.isDocumentUri(ctx, uri)) DocumentsContract.deleteDocument(ctx.contentResolver, uri)
+            else ctx.contentResolver.delete(uri, null, null)
+        } catch (_: Exception) { }
+    }
+
+    fun first(id: String) {
+        val j = jobs[id] ?: return
+        j.createdAt = (jobs.values.minOfOrNull { it.createdAt } ?: 0L) - 1
+        persist(); fire()
     }
 
     private fun wipe(j: Job) {
@@ -353,6 +375,8 @@ object Manager {
         val out = export(fin, j.name)
         j.savedPath = out.first; j.savedUri = out.second
         j.state = State.DONE
+        if (!jobs.containsKey(j.id)) deleteSaved(out.second)
+        else Prefs.remember(listOf(Util.hashOf(j.url)))
         fin.delete(); partOf(j).delete()
         for (i in 0 until 16) segOf(j, i).delete()
         persist()

@@ -68,3 +68,6 @@ jobs:
         with:
           name: NodoDM-APK
           path: NodoDM.apk
+
+      - name: Pruebas
+        run: gradle testReleaseUnitTest --no-daemon

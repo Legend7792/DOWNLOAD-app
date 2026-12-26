@@ -338,7 +338,7 @@ class MainActivity : AppCompatActivity() {
                 Prefs.md5 = v.swMd5.isChecked; Prefs.notif = v.swNotif.isChecked; Prefs.insecure = v.swInsecure.isChecked
                 settingsBinding = null
                 applyTheme(); refresh(); toast("Guardado")
-            }.show()
+            }.show().window?.setLayout(-1, -1)
     }
 
     private val exportDoc = registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { u ->
