@@ -1,0 +1,43 @@
+name: Compilar APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.7'
+
+      - name: Compilar
+        run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Firmar APK
+        run: |
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+          keytool -genkeypair -v -keystore nodo.jks -alias nodo \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass nodo123 -keypass nodo123 \
+            -dname "CN=Nodo DM, O=Nodo, C=CU"
+          $BT/zipalign -f -p 4 \
+            app/build/outputs/apk/release/app-release-unsigned.apk aligned.apk
+          $BT/apksigner sign --ks nodo.jks --ks-pass pass:nodo123 \
+            --key-pass pass:nodo123 --out NodoDM.apk aligned.apk
+          $BT/apksigner verify --print-certs NodoDM.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NodoDM-APK
+          path: NodoDM.apk
