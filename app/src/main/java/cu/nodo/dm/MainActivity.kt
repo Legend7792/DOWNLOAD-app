@@ -30,6 +30,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var adapter: JobAdapter
     private val h = Handler(Looper.getMainLooper())
     private var filter = 0
+    private var shown = emptyList<String>()
     private var query = ""
     private var settingsBinding: DialogSettingsBinding? = null
 
@@ -126,6 +127,10 @@ class MainActivity : AppCompatActivity() {
         val p = Theme.cur()
         window.statusBarColor = p.bg; window.navigationBarColor = p.bg
         b.root.setBackgroundColor(p.bg)
+        androidx.core.view.WindowCompat.getInsetsController(window, b.root).apply {
+            isAppearanceLightStatusBars = Prefs.theme == 4
+            isAppearanceLightNavigationBars = Prefs.theme == 4
+        }
         b.header.setBackgroundColor(p.surface)
         b.tvTitle.setTextColor(p.text); b.tvNode.setTextColor(p.ok)
         b.tvAddTitle.setTextColor(p.text)
@@ -172,7 +177,11 @@ class MainActivity : AppCompatActivity() {
             else -> list
         }
         adapter.items = list
-        adapter.notifyDataSetChanged()
+        val now = list.map { "${it.id}|${it.state}|${it.done}|${it.speed}|${it.name}|${it.error}|${it.savedPath}" }
+        if (now.map { it.substringBefore('|') } == shown.map { it.substringBefore('|') })
+            now.indices.filter { now[it] != shown[it] }.forEach { adapter.notifyItemChanged(it, 0) }
+        else adapter.notifyDataSetChanged()
+        shown = now
         b.tvEmpty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
         b.tvNode.text = Prefs.ip
         b.tvActive.text = "${Manager.activeCount()} activas"

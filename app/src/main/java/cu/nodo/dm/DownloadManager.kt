@@ -154,12 +154,13 @@ object Manager {
     private fun pump() {
         val slots = Prefs.maxActive - activeCount()
         if (slots <= 0) return
-        all().filter { it.state == State.QUEUED && it.notBefore <= System.currentTimeMillis() }.sortedBy { it.createdAt }.take(slots).forEach { launch(it) }
+        all().filter { it.state == State.QUEUED && !it.busy && it.notBefore <= System.currentTimeMillis() }.sortedBy { it.createdAt }.take(slots).forEach { launch(it) }
     }
 
     private fun launch(j: Job) {
         j.cancel.set(false); j.pause.set(false)
         j.state = State.PROBE; j.error = ""
+        j.busy = true
         pool.submit {
             try { worker(j) }
             catch (e: Exception) {
@@ -168,6 +169,9 @@ object Manager {
                 maybeRetry(j)
             } finally {
                 j.speed = 0.0
+                j.busy = false
+                if (j.again) { j.again = false; j.state = State.QUEUED; j.error = "" }
+                if (!jobs.containsKey(j.id)) wipe(j)
                 persist(); fire(); notifyJob(j)
                 main.post { pump() }
                 if (activeCount() == 0 && queuedCount() == 0) DownloadService.stop(ctx)
@@ -193,21 +197,25 @@ object Manager {
         main.postDelayed({ if (j.state == State.QUEUED) pump() }, wait)
     }
 
-    fun resume(id: String) { jobs[id]?.let { it.state = State.QUEUED; it.error = ""; it.attempts = 0; it.notBefore = 0; DownloadService.start(ctx); pump(); fire() } }
-    fun pause(id: String) { jobs[id]?.let { it.pause.set(true); if (it.state == State.QUEUED) it.state = State.PAUSED; persist(); fire() } }
+    fun resume(id: String) { jobs[id]?.let { it.again = it.busy; it.state = State.QUEUED; it.error = ""; it.attempts = 0; it.notBefore = 0; DownloadService.start(ctx); pump(); fire() } }
+    fun pause(id: String) { jobs[id]?.let { it.again = false; it.pause.set(true); if (it.state == State.QUEUED) it.state = State.PAUSED; persist(); fire() } }
     fun cancel(id: String) { jobs[id]?.let { it.cancel.set(true); if (it.state == State.QUEUED) it.state = State.CANCELLED; persist(); fire() } }
-    fun pauseAll() { all().forEach { if (it.active || it.state == State.QUEUED) { it.pause.set(true); it.state = State.PAUSED } }; fire() }
-    fun resumeAll() { all().forEach { if (it.state == State.PAUSED || it.state == State.ERROR) { it.pause.set(false); it.notBefore = 0; it.state = State.QUEUED } }; if (queuedCount() > 0) DownloadService.start(ctx); pump(); fire() }
+    fun pauseAll() { all().forEach { if (it.active || it.state == State.QUEUED) { it.again = false; it.pause.set(true); it.state = State.PAUSED } }; fire() }
+    fun resumeAll() { all().forEach { if (it.state == State.PAUSED || it.state == State.ERROR) { it.again = it.busy; if (!it.busy) it.pause.set(false); it.notBefore = 0; it.state = State.QUEUED } }; if (queuedCount() > 0) DownloadService.start(ctx); pump(); fire() }
     fun clearDone() { all().filter { it.state == State.DONE }.forEach { jobs.remove(it.id) }; persist(); fire() }
 
     fun delete(id: String) {
         val j = jobs[id] ?: return
         j.cancel.set(true)
-        partOf(j).delete(); finalOf(j).delete()
-        for (i in 0 until 16) segOf(j, i).delete()
+        wipe(j)
         jobs.remove(id); persist(); fire()
         ctx.getSystemService(NotificationManager::class.java).cancel(id.hashCode())
         if (activeCount() == 0 && queuedCount() == 0) DownloadService.stop(ctx)
+    }
+
+    private fun wipe(j: Job) {
+        partOf(j).delete(); finalOf(j).delete()
+        for (i in 0 until 16) segOf(j, i).delete()
     }
 
     // ---- trabajo -----------------------------------------------------------
@@ -226,7 +234,7 @@ object Manager {
         if (!j.name.contains('.') && j.ext.isNotEmpty()) j.name += j.ext
 
         val fin = finalOf(j)
-        if (j.total > 0 && fin.exists() && fin.length() == j.total) { finish(j, fin); return }
+        if (j.total > 0 && fin.exists() && fin.length() == j.total) { if (md5ok(j, fin)) finish(j, fin) else badFile(j, fin); return }
 
         j.state = State.DOWNLOAD
         val brake: (Int) -> Unit = { Rate.take(it) }
@@ -282,14 +290,19 @@ object Manager {
         if (j.total > 0 && fin.length() != j.total) {
             j.state = State.ERROR; j.error = "Incompleto ${fin.length()}/${j.total}"; maybeRetry(j); return
         }
-        if (Prefs.md5 && j.etag.matches(Regex("[0-9a-f]{32}"))) {
-            val md = MessageDigest.getInstance("MD5")
-            FileInputStream(fin).use { s -> val b = ByteArray(1 shl 20); while (true) { val n = s.read(b); if (n == -1) break; md.update(b, 0, n) } }
-            if (md.digest().joinToString("") { "%02x".format(it) } != j.etag) {
-                j.state = State.ERROR; j.error = "MD5 no coincide"; maybeRetry(j); return
-            }
-        }
+        if (!md5ok(j, fin)) { badFile(j, fin); return }
         finish(j, fin)
+    }
+
+    private fun badFile(j: Job, f: File) {
+        f.delete(); j.state = State.ERROR; j.error = "MD5 no coincide"; maybeRetry(j)
+    }
+
+    private fun md5ok(j: Job, f: File): Boolean {
+        if (!Prefs.md5 || !j.etag.matches(Regex("[0-9a-f]{32}"))) return true
+        val md = MessageDigest.getInstance("MD5")
+        FileInputStream(f).use { s -> val b = ByteArray(1 shl 20); while (true) { val n = s.read(b); if (n == -1) break; md.update(b, 0, n) } }
+        return md.digest().joinToString("") { "%02x".format(it) } == j.etag
     }
 
     private fun tickProgress(j: Job) {
@@ -302,6 +315,7 @@ object Manager {
             if (dt >= 0.6) { j.speed = maxOf(0.0, (j.done - prev.second) / dt); lastTick[j.id] = now to j.done }
         }
         fire(); notifyJob(j)
+        if (j.active && Prefs.notif) notifySummary()
     }
 
     private fun finish(j: Job, fin: File) {
@@ -407,7 +421,7 @@ object Manager {
     // ---- persistencia ------------------------------------------------------
     fun persist() {
         val arr = JSONArray()
-        all().take(300).forEach { j ->
+        all().forEach { j ->
             arr.put(JSONObject().apply {
                 put("id", j.id); put("url", j.url); put("name", j.name)
                 put("total", j.total); put("state", j.state.name); put("error", j.error)

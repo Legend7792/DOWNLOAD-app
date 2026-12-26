@@ -63,7 +63,16 @@ class JobAdapter(
         }
         Theme.tint(b.btnA, p.accent); Theme.tint(b.btnB, p.err); Theme.tint(b.btnC, p.muted)
         b.btnB.setOnClickListener { onDelete(j) }
-        b.btnC.setOnClickListener { onDetail(j) }
+        b.btnB.visibility = View.GONE
+        b.btnC.text = "⋮"
+        b.btnC.textSize = 20f
+        b.btnC.setOnClickListener { v ->
+            android.widget.PopupMenu(v.context, v).apply {
+                menu.add("Detalle y compartir").setOnMenuItemClickListener { onDetail(j); true }
+                menu.add("Borrar").setOnMenuItemClickListener { onDelete(j); true }
+                show()
+            }
+        }
         b.root.setOnClickListener { onDetail(j) }
     }
 }

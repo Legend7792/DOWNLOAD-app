@@ -23,6 +23,8 @@ class Job(val url: String, var name: String) {
     var createdAt: Long = System.currentTimeMillis()
     var attempts: Int = 0
     var notBefore: Long = 0
+    @Volatile var busy = false
+    @Volatile var again = false
 
     val cancel = AtomicBoolean(false)
     val pause = AtomicBoolean(false)
