@@ -3,14 +3,14 @@ package cu.nodo.dm
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
-enum class State { PROBE, DOWNLOAD, PAUSED, DONE, ERROR, CANCELLED }
+enum class State { QUEUED, PROBE, DOWNLOAD, PAUSED, DONE, ERROR, CANCELLED }
 
 class Job(val url: String, var name: String) {
     val id: String = UUID.randomUUID().toString().substring(0, 8)
     var total: Long = 0
     var done: Long = 0
     var speed: Double = 0.0
-    var state: State = State.PROBE
+    var state: State = State.QUEUED
     var error: String = ""
     var etag: String = ""
     var ctype: String = ""
@@ -21,7 +21,7 @@ class Job(val url: String, var name: String) {
     var savedPath: String = ""
     var savedUri: String = ""
     var createdAt: Long = System.currentTimeMillis()
-    var tries: Int = 0
+    var attempts: Int = 0
 
     val cancel = AtomicBoolean(false)
     val pause = AtomicBoolean(false)
