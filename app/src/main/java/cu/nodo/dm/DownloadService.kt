@@ -10,6 +10,8 @@ import android.os.IBinder
 class DownloadService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onCreate() { super.onCreate(); Prefs.init(this); Manager.init(this) }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             "PAUSE" -> intent.getStringExtra("id")?.let { Manager.pause(it) }

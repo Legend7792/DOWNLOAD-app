@@ -15,6 +15,51 @@ object Util {
         return u.replace("://s3.todus.cu", "://status.todus.cu")
     }
 
+    fun hashOf(url: String): String =
+        url.substringBefore('?').substringBefore('#').trimEnd('/').substringAfterLast('/')
+
+    /** Separa una línea de shell en palabras, respetando comillas y barras invertidas. */
+    private fun words(line: String): List<String> {
+        val out = ArrayList<String>()
+        var i = 0
+        while (i < line.length) {
+            while (i < line.length && line[i].isWhitespace()) i++
+            if (i >= line.length || line[i] == '#') break
+            val w = StringBuilder()
+            while (i < line.length && !line[i].isWhitespace()) {
+                val c = line[i++]
+                if (c == '\'') {
+                    while (i < line.length && line[i] != '\'') w.append(line[i++])
+                    i++
+                } else if (c == '"') {
+                    while (i < line.length && line[i] != '"') {
+                        if (line[i] == '\\' && i + 1 < line.length && line[i + 1] in "\"\\$`") i++
+                        w.append(line[i++])
+                    }
+                    i++
+                } else if (c == '\\') {
+                    if (i < line.length) w.append(line[i++])
+                } else w.append(c)
+            }
+            out.add(w.toString())
+        }
+        return out
+    }
+
+    /** Lee líneas `ren 'hash' 'nombre'` o `mv 'hash' 'nombre'`. Clave = hash sin extensión. */
+    fun parseSh(text: String): Map<String, String> {
+        val map = HashMap<String, String>()
+        for (line in text.lines()) {
+            val w = words(line.trim())
+            if (w.isEmpty() || (w[0] != "ren" && w[0] != "mv")) continue
+            val args = w.drop(1).filter { !it.startsWith("-") }
+            if (args.size < 2 || args[0].contains('$') || args[1].isEmpty()) continue
+            val key = args[0].substringAfterLast('/').substringBefore('.')
+            if (key.isNotEmpty()) map[key] = args[1].substringAfterLast('/')
+        }
+        return map
+    }
+
     fun sanitize(n: String, max: Int = 150): String {
         var s = n.replace(Regex("[\\u0000-\\u001f\\u007f/\\\\:*?\"<>|]"), "-")
             .replace(Regex("\\s+"), " ").trim(' ', '.')

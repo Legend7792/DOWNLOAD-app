@@ -43,14 +43,21 @@ jobs:
         run: gradle assembleRelease --no-daemon --stacktrace
 
       - name: Firmar APK
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
         run: |
           SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           BT=$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)
           echo "Build tools: $BT"
-          keytool -genkeypair -v -keystore nodo.jks -alias nodo \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass nodo123 -keypass nodo123 \
-            -dname "CN=Nodo DM, O=Nodo, C=CU"
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > nodo.jks
+          else
+            echo "Sin secreto: firma temporal"
+            keytool -genkeypair -v -keystore nodo.jks -alias nodo \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass nodo123 -keypass nodo123 \
+              -dname "CN=Nodo DM, O=Nodo, C=CU"
+          fi
           "$BT/zipalign" -f -p 4 \
             app/build/outputs/apk/release/app-release-unsigned.apk aligned.apk
           "$BT/apksigner" sign --ks nodo.jks --ks-pass pass:nodo123 \

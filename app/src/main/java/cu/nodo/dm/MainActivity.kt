@@ -42,11 +42,14 @@ class MainActivity : AppCompatActivity() {
             toast("Carpeta guardada")
         }
     }
-    private val pickTxt = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            val txt = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
-            val n = Manager.addMany(txt)
-            toast(if (n > 0) "$n enlaces añadidos" else "No había enlaces de toDus en ese archivo")
+    private val pickTxt = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) {
+            try {
+                val all = uris.joinToString("\n") { u ->
+                    contentResolver.openInputStream(u)?.bufferedReader()?.use { it.readText() } ?: ""
+                }
+                toast(Manager.importText(all))
+            } catch (e: Exception) { toast("No pude leer el archivo: ${e.message}") }
         }
     }
 
@@ -72,8 +75,7 @@ class MainActivity : AppCompatActivity() {
             val raw = b.etUrl.text.toString()
             val lines = raw.split('\n').filter { it.isNotBlank() }
             if (lines.size > 1) {
-                val n = Manager.addMany(raw)
-                toast(if (n > 0) "$n enlaces añadidos" else "Ningún enlace válido")
+                toast(Manager.importText(raw))
             } else {
                 val err = Manager.add(raw, b.etName.text.toString())
                 if (err != null) toast(err)
@@ -85,7 +87,7 @@ class MainActivity : AppCompatActivity() {
             val t = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString() ?: ""
             if (t.isEmpty()) toast("Portapapeles vacío") else b.etUrl.setText(t)
         }
-        b.btnImport.setOnClickListener { pickTxt.launch(arrayOf("text/plain", "text/*")) }
+        b.btnImport.setOnClickListener { pickTxt.launch(arrayOf("*/*")) }
         b.btnSettings.setOnClickListener { settings() }
         b.btnSort.setOnClickListener { Prefs.sort = (Prefs.sort + 1) % 4; refresh(); toast(sortName()) }
         b.chipAll.setOnClickListener { filter = 0; refresh() }
@@ -145,7 +147,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onResume() { super.onResume(); h.post(tick) }
-    override fun onPause() { h.removeCallbacks(tick) }
+    override fun onPause() { super.onPause(); h.removeCallbacks(tick) }
 
     private fun refresh() {
         var list = Manager.all()

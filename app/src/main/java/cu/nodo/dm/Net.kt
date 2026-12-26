@@ -167,7 +167,7 @@ object Net {
     fun range(url: String, from: Long, to: Long, out: File, ip: String,
               insecure: Boolean, job: Job, brake: (Int) -> Unit): Long {
         open(pathOf(url), "bytes=$from-$to", ip, insecure).use { r ->
-            if (r.code != 206 && r.code != 200) throw IOException("HTTP ${r.code}")
+            if (r.code != 206) throw IOException("HTTP ${r.code}")
             var written = 0L
             RandomAccessFile(out, "rw").use { raf ->
                 raf.seek(out.length())

@@ -22,6 +22,7 @@ class Job(val url: String, var name: String) {
     var savedUri: String = ""
     var createdAt: Long = System.currentTimeMillis()
     var attempts: Int = 0
+    var notBefore: Long = 0
 
     val cancel = AtomicBoolean(false)
     val pause = AtomicBoolean(false)

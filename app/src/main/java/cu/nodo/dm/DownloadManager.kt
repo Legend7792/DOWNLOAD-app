@@ -53,6 +53,7 @@ object Manager {
     private val lastTick = ConcurrentHashMap<String, Pair<Long, Long>>()
 
     fun init(c: Context) {
+        if (::ctx.isInitialized) return
         ctx = c.applicationContext
         if (Build.VERSION.SDK_INT >= 26) {
             c.getSystemService(NotificationManager::class.java).createNotificationChannel(
@@ -101,10 +102,59 @@ object Manager {
         return n
     }
 
+    private val shNames = HashMap<String, String>()
+
+    /** Recibe el contenido de .txt y/o .sh: empareja cada enlace con su nombre real. */
+    fun importText(text: String): String {
+        shNames.putAll(Util.parseSh(text))
+        var added = 0
+        var named = 0
+        text.split('\n', '\r').forEach { line ->
+            val url = Util.extract(line)
+            if (url.isNotEmpty() && add(line, shNames[Util.hashOf(url)] ?: "") == null) added++
+        }
+        all().forEach { j ->
+            val n = shNames[Util.hashOf(j.url)]
+            if (n != null) {
+                if (j.state != State.DONE) j.name = Util.sanitize(n)
+                else renameSaved(j, Util.sanitize(n))
+                if (j.name.startsWith(Util.sanitize(n))) named++
+            }
+        }
+        persist(); fire()
+        return if (added == 0 && named == 0) "No encontré enlaces ni nombres que coincidan"
+        else "$added añadidos · $named con nombre del .sh"
+    }
+
+    /** Renombra un archivo que ya estaba guardado. Si falla, conserva el nombre anterior. */
+    private fun renameSaved(j: Job, wanted: String) {
+        val name = if (wanted.contains('.') || !j.name.contains('.')) wanted
+                   else wanted + "." + j.name.substringAfterLast('.')
+        if (name == j.name || j.savedUri.isEmpty()) return
+        try {
+            val uri = Uri.parse(j.savedUri)
+            val cr = ctx.contentResolver
+            if (uri.scheme == "file") {
+                val old = File(uri.path ?: return)
+                val new = File(old.parentFile, name)
+                if (new.exists() || !old.renameTo(new)) return
+                j.savedUri = Uri.fromFile(new).toString(); j.savedPath = new.absolutePath
+            } else if (DocumentsContract.isDocumentUri(ctx, uri)) {
+                val new = DocumentsContract.renameDocument(cr, uri, name) ?: return
+                j.savedUri = new.toString(); j.savedPath = name
+            } else {
+                val cv = ContentValues().apply { put(MediaStore.MediaColumns.DISPLAY_NAME, name) }
+                if (cr.update(uri, cv, null, null) < 1) return
+                j.savedPath = "Descargas/$name"
+            }
+            j.name = name
+        } catch (_: Exception) { }
+    }
+
     private fun pump() {
         val slots = Prefs.maxActive - activeCount()
         if (slots <= 0) return
-        all().filter { it.state == State.QUEUED }.sortedBy { it.createdAt }.take(slots).forEach { launch(it) }
+        all().filter { it.state == State.QUEUED && it.notBefore <= System.currentTimeMillis() }.sortedBy { it.createdAt }.take(slots).forEach { launch(it) }
     }
 
     private fun launch(j: Job) {
@@ -130,16 +180,17 @@ object Manager {
         if (j.attempts >= Prefs.retries) return
         j.attempts++
         val wait = 3000L * j.attempts
+        j.notBefore = System.currentTimeMillis() + wait - 200
         j.state = State.QUEUED
         j.error = "Reintento ${j.attempts}/${Prefs.retries} en ${wait / 1000}s"
         main.postDelayed({ if (j.state == State.QUEUED) pump() }, wait)
     }
 
-    fun resume(id: String) { jobs[id]?.let { it.state = State.QUEUED; it.error = ""; pump(); fire() } }
-    fun pause(id: String) { jobs[id]?.pause?.set(true) }
-    fun cancel(id: String) { jobs[id]?.cancel?.set(true) }
+    fun resume(id: String) { jobs[id]?.let { it.state = State.QUEUED; it.error = ""; it.attempts = 0; it.notBefore = 0; DownloadService.start(ctx); pump(); fire() } }
+    fun pause(id: String) { jobs[id]?.let { it.pause.set(true); if (it.state == State.QUEUED) it.state = State.PAUSED; persist(); fire() } }
+    fun cancel(id: String) { jobs[id]?.let { it.cancel.set(true); if (it.state == State.QUEUED) it.state = State.CANCELLED; persist(); fire() } }
     fun pauseAll() { all().forEach { if (it.active || it.state == State.QUEUED) { it.pause.set(true); it.state = State.PAUSED } }; fire() }
-    fun resumeAll() { all().forEach { if (it.state == State.PAUSED || it.state == State.ERROR) { it.pause.set(false); it.state = State.QUEUED } }; pump(); fire() }
+    fun resumeAll() { all().forEach { if (it.state == State.PAUSED || it.state == State.ERROR) { it.pause.set(false); it.notBefore = 0; it.state = State.QUEUED } }; if (queuedCount() > 0) DownloadService.start(ctx); pump(); fire() }
     fun clearDone() { all().filter { it.state == State.DONE }.forEach { jobs.remove(it.id) }; persist(); fire() }
 
     fun delete(id: String) {
@@ -372,7 +423,7 @@ object Manager {
                 j.savedUri = o.optString("savedUri"); j.createdAt = o.optLong("at", System.currentTimeMillis())
                 j.state = runCatching { State.valueOf(o.getString("state")) }.getOrDefault(State.PAUSED)
                 if (j.active) j.state = State.PAUSED
-                j.done = bytesOf(j)
+                j.done = if (j.state == State.DONE) j.total else bytesOf(j)
                 jobs[j.id] = j
             }
         } catch (_: Exception) {}
