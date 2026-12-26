@@ -84,9 +84,10 @@ class MainActivity : AppCompatActivity() {
                 toast(Manager.importText(raw))
             } else {
                 val err = Manager.add(raw, b.etName.text.toString())
-                if (err != null) toast(err)
+                if (err != null) { toast(err); return@setOnClickListener }
             }
             b.etUrl.setText(""); b.etName.setText("")
+            b.adder.visibility = View.GONE; b.btnNew.text = "Nueva"
         }
         b.btnPaste.setOnClickListener {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -115,6 +116,14 @@ class MainActivity : AppCompatActivity() {
 
     override fun onNewIntent(i: Intent?) { super.onNewIntent(i); handleIntent(i) }
     private fun handleIntent(i: Intent?) {
+        val file = if (i?.action == Intent.ACTION_VIEW) i.data else null
+        if (file != null) {
+            try {
+                val text = contentResolver.openInputStream(file)?.bufferedReader()?.use { it.readText() } ?: ""
+                toast(Manager.importText(text))
+            } catch (e: Exception) { toast("No pude leer el archivo") }
+            i?.data = null
+        }
         if (i?.action == Intent.ACTION_SEND && i.type == "text/plain")
             {
             b.etUrl.setText(i.getStringExtra(Intent.EXTRA_TEXT) ?: "")
@@ -203,7 +212,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun confirmDelete(j: Job) {
-        MaterialAlertDialogBuilder(this).setTitle("Borrar").setMessage(j.name)
+        MaterialAlertDialogBuilder(this).setTitle("Quitar de la lista").setMessage(
+            j.name + if (j.state == State.DONE) "\n\nEl archivo descargado NO se borra del teléfono."
+                     else "\n\nSe perderá lo descargado a medias.")
             .setNegativeButton("Cancelar", null)
             .setPositiveButton("Borrar") { _, _ -> Manager.delete(j.id) }.show()
     }

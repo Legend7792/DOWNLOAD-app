@@ -81,15 +81,16 @@ object Manager {
     }
 
     // ---- alta y cola -------------------------------------------------------
-    fun add(rawUrl: String, rawName: String): String? {
+    fun add(rawUrl: String, rawName: String, flush: Boolean = true, at: Long = System.currentTimeMillis()): String? {
         val url = Util.extract(rawUrl)
         if (url.isEmpty()) return "No reconozco un enlace de toDus ahí."
-        if (all().any { it.url == url && it.state != State.ERROR && it.state != State.CANCELLED })
+        if (jobs.values.any { it.url == url && it.state != State.ERROR && it.state != State.CANCELLED })
             return "Ese enlace ya está en la lista."
         val j = Job(url, Util.sanitize(rawName))
         j.threads = Prefs.threads; j.node = Prefs.ip
         jobs[j.id] = j
-        DownloadService.start(ctx); persist(); pump(); fire()
+        j.createdAt = at
+        if (flush) { DownloadService.start(ctx); persist(); pump(); fire() }
         return null
     }
 
@@ -109,9 +110,10 @@ object Manager {
         shNames.putAll(Util.parseSh(text))
         var added = 0
         var named = 0
+        val base = System.currentTimeMillis()
         text.split('\n', '\r').forEach { line ->
             val url = Util.extract(line)
-            if (url.isNotEmpty() && add(line, shNames[Util.hashOf(url)] ?: "") == null) added++
+            if (url.isNotEmpty() && add(line, shNames[Util.hashOf(url)] ?: "", false, base + added) == null) added++
         }
         all().forEach { j ->
             val n = shNames[Util.hashOf(j.url)]
@@ -121,6 +123,7 @@ object Manager {
                 if (j.name.startsWith(Util.sanitize(n))) named++
             }
         }
+        if (added > 0) { DownloadService.start(ctx); pump() }
         persist(); fire()
         return if (added == 0 && named == 0) "No encontré enlaces ni nombres que coincidan"
         else "$added añadidos · $named con nombre del .sh"
@@ -236,6 +239,11 @@ object Manager {
 
         val fin = finalOf(j)
         if (j.total > 0 && fin.exists() && fin.length() == j.total) { if (md5ok(j, fin)) finish(j, fin) else badFile(j, fin); return }
+
+        val need = if (j.total > 0) (j.total - bytesOf(j)).coerceAtLeast(0) + j.total else 0L
+        if (need > dir().usableSpace) {
+            j.state = State.ERROR; j.error = "Sin espacio: hacen falta ${Util.size(need)}"; return
+        }
 
         j.state = State.DOWNLOAD
         j.counted = bytesOf(j)
