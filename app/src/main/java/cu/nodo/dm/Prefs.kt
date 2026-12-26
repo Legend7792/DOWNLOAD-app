@@ -58,10 +58,14 @@ object Prefs {
         sp().edit().putString("day", today()).putLong("used", total).apply()
     }
 
-    fun history(): Set<String> = sp().getStringSet("done", emptySet()) ?: emptySet()
+    /** hash -> dirección del archivo guardado. */
+    fun saved(): Map<String, String> = (sp().getStringSet("files", emptySet()) ?: emptySet())
+        .associate { it.substringBefore('|') to it.substringAfter('|') }
 
-    @Synchronized fun remember(hashes: Collection<String>) {
-        if (hashes.isNotEmpty()) sp().edit().putStringSet("done", HashSet(history()).apply { addAll(hashes) }).apply()
+    @Synchronized fun remember(hash: String, uri: String) {
+        if (uri.isEmpty()) return
+        val m = HashMap(saved()); m[hash] = uri
+        sp().edit().putStringSet("files", m.map { "${it.key}|${it.value}" }.toSet()).apply()
     }
 
     var sort: Int

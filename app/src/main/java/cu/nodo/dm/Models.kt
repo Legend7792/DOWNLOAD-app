@@ -25,6 +25,7 @@ class Job(val url: String, var name: String) {
     var notBefore: Long = 0
     var counted: Long = 0
     var offlineSince: Long = 0
+    var progressMark: Long = 0
     @Volatile var busy = false
     @Volatile var again = false
 

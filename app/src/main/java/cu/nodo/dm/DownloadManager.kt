@@ -84,6 +84,8 @@ object Manager {
     fun add(rawUrl: String, rawName: String, flush: Boolean = true, at: Long = System.currentTimeMillis()): String? {
         val url = Util.extract(rawUrl)
         if (url.isEmpty()) return "No reconozco un enlace de toDus ahí."
+        jobs.values.filter { it.url == url && it.state == State.DONE && !exists(it.savedUri) }
+            .forEach { jobs.remove(it.id) }
         if (jobs.values.any { it.url == url && it.state != State.ERROR && it.state != State.CANCELLED })
             return "Ese enlace ya está en la lista."
         val j = Job(url, Util.sanitize(rawName))
@@ -111,12 +113,11 @@ object Manager {
         var added = 0
         var named = 0
         var skipped = 0
-        Prefs.remember(text.lines().filter { it.startsWith("# ya ") }.map { it.substring(5).trim() })
-        val known = Prefs.history()
+        val known = Prefs.saved()
         val base = System.currentTimeMillis()
         text.split('\n', '\r').forEach { line ->
             val url = Util.extract(line)
-            if (url.isNotEmpty() && Util.hashOf(url) in known) skipped++
+            if (url.isNotEmpty() && jobs.values.none { it.url == url } && exists(known[Util.hashOf(url)])) skipped++
             else if (url.isNotEmpty() && add(line, shNames[Util.hashOf(url)] ?: "", false, base + added) == null) added++
         }
         all().forEach { j ->
@@ -156,6 +157,7 @@ object Manager {
                 j.savedPath = j.savedPath.substringBeforeLast('/', "Descargas") + "/$name"
             }
             j.name = name
+            Prefs.remember(Util.hashOf(j.url), j.savedUri)
         } catch (_: Exception) { }
     }
 
@@ -203,6 +205,9 @@ object Manager {
             main.postDelayed({ pump() }, 5000)
             return
         }
+        val now = bytesOf(j)
+        if (now > j.progressMark) j.attempts = 0
+        j.progressMark = now
         if (j.attempts >= Prefs.retries) return
         j.attempts++
         val wait = 3000L * j.attempts
@@ -214,7 +219,7 @@ object Manager {
 
     fun stopIfIdle() { if (activeCount() == 0 && queuedCount() == 0) DownloadService.stop(ctx) }
 
-    fun exportText(): String = Prefs.history().joinToString("") { "# ya $it\n" } + all().joinToString("\n") {
+    fun exportText(): String = all().joinToString("\n") {
         it.url + "\nren '" + Util.hashOf(it.url) + "' '" + it.name.replace("'", "'\\''") + "'"
     }
 
@@ -223,11 +228,12 @@ object Manager {
     fun cancel(id: String) { jobs[id]?.let { it.cancel.set(true); if (it.state == State.QUEUED) it.state = State.CANCELLED; persist(); fire(); stopIfIdle() } }
     fun pauseAll() { all().forEach { if (it.active || it.state == State.QUEUED) { it.again = false; it.pause.set(true); it.state = State.PAUSED } }; persist(); fire(); stopIfIdle() }
     fun resumeAll() { all().forEach { if (it.state == State.PAUSED || it.state == State.ERROR) { it.again = it.busy; if (!it.busy) it.pause.set(false); it.notBefore = 0; it.state = State.QUEUED } }; if (queuedCount() > 0) DownloadService.start(ctx); pump(); fire() }
-    fun clearDone() { all().filter { it.state == State.DONE }.forEach { jobs.remove(it.id) }; persist(); fire() }
+    fun clearDone() { all().filter { it.state == State.DONE }.forEach { Prefs.remember(Util.hashOf(it.url), it.savedUri); jobs.remove(it.id) }; persist(); fire() }
 
     fun delete(id: String) {
         val j = jobs[id] ?: return
         j.cancel.set(true)
+        Prefs.remember(Util.hashOf(j.url), j.savedUri)
         wipe(j)
         jobs.remove(id); persist(); fire()
         ctx.getSystemService(NotificationManager::class.java).cancel(id.hashCode())
@@ -248,6 +254,15 @@ object Manager {
         val j = jobs[id] ?: return
         j.createdAt = (jobs.values.minOfOrNull { it.createdAt } ?: 0L) - 1
         persist(); fire()
+    }
+
+    private fun exists(saved: String?): Boolean {
+        if (saved.isNullOrEmpty()) return false
+        return try {
+            val uri = Uri.parse(saved)
+            if (uri.scheme == "file") File(uri.path ?: "").exists()
+            else ctx.contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false
+        } catch (_: Exception) { false }
     }
 
     private fun wipe(j: Job) {
@@ -316,7 +331,6 @@ object Manager {
             FileOutputStream(fin).use { out ->
                 for (i in 0 until n) {
                     FileInputStream(segOf(j, i)).use { it.copyTo(out, 1 shl 20) }
-                    segOf(j, i).delete()
                 }
             }
             for (i in 0 until n) segOf(j, i).delete()
@@ -324,12 +338,16 @@ object Manager {
             val part = partOf(j)
             val have = if (part.exists()) part.length() else 0L
             val tick = Thread { while (j.active && !j.cancel.get() && !j.pause.get()) { tickProgress(j); Thread.sleep(600) } }.apply { start() }
-            if (j.ranges && have > 0 && j.total > have) Net.range(j.url, have, j.total - 1, part, ip, ins, j, brake)
+            if (j.total > 0 && have == j.total) { }
+            else if (j.ranges && have > 0 && j.total > have) Net.range(j.url, have, j.total - 1, part, ip, ins, j, brake)
             else { if (have > 0) { part.delete(); j.counted = 0 }; Net.full(j.url, part, ip, ins, j, brake) }
             tick.join()
             count(j)
             if (j.cancel.get()) { j.state = State.CANCELLED; return }
             if (j.pause.get()) { j.state = State.PAUSED; return }
+            if (j.total > 0 && part.length() < j.total) {
+                j.state = State.ERROR; j.error = "Incompleto ${part.length()}/${j.total}"; maybeRetry(j); return
+            }
             part.renameTo(fin)
         }
 
@@ -376,7 +394,7 @@ object Manager {
         j.savedPath = out.first; j.savedUri = out.second
         j.state = State.DONE
         if (!jobs.containsKey(j.id)) deleteSaved(out.second)
-        else Prefs.remember(listOf(Util.hashOf(j.url)))
+        else Prefs.remember(Util.hashOf(j.url), out.second)
         fin.delete(); partOf(j).delete()
         for (i in 0 until 16) segOf(j, i).delete()
         persist()
