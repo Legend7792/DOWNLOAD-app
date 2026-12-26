@@ -71,6 +71,11 @@ class MainActivity : AppCompatActivity() {
         b.rv.adapter = adapter
         Manager.onChange = { refresh() }
 
+        b.btnNew.setOnClickListener {
+            val show = b.adder.visibility != View.VISIBLE
+            b.adder.visibility = if (show) View.VISIBLE else View.GONE
+            b.btnNew.text = if (show) "Cerrar" else "+ Nueva"
+        }
         b.btnAdd.setOnClickListener {
             val raw = b.etUrl.text.toString()
             val lines = raw.split('\n').filter { it.isNotBlank() }
@@ -108,7 +113,10 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(i: Intent?) { super.onNewIntent(i); handleIntent(i) }
     private fun handleIntent(i: Intent?) {
         if (i?.action == Intent.ACTION_SEND && i.type == "text/plain")
+            {
             b.etUrl.setText(i.getStringExtra(Intent.EXTRA_TEXT) ?: "")
+            b.adder.visibility = View.VISIBLE; b.btnNew.text = "Cerrar"
+        }
     }
 
     private fun sortName() = arrayOf("Más recientes", "Más antiguas", "Nombre A–Z", "Tamaño")[Prefs.sort]
@@ -126,7 +134,9 @@ class MainActivity : AppCompatActivity() {
         }
         listOf(b.tvActive, b.tvSpeed, b.tvDone).forEach { it.background = Theme.card(it, p, 10f); it.setTextColor(p.text) }
         b.tvEmpty.setTextColor(p.muted)
-        b.btnAdd.setBackgroundColor(p.accent); b.btnAdd.setTextColor(0xFFFFFFFF.toInt())
+        listOf(b.btnAdd, b.btnNew).forEach {
+            it.backgroundTintList = android.content.res.ColorStateList.valueOf(p.accent); it.setTextColor(0xFFFFFFFF.toInt())
+        }
         Theme.tint(b.btnPaste, p.accent); Theme.tint(b.btnSettings, p.text); Theme.tint(b.btnImport, p.text)
         listOf(b.chipAll, b.chipActive, b.chipDone).forEachIndexed { i, v ->
             v.setTextColor(if (filter == i) p.accent else p.muted)

@@ -1,118 +1,40 @@
-<?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/root"
-    android:layout_width="match_parent" android:layout_height="match_parent"
-    android:orientation="vertical">
-
-    <LinearLayout android:id="@+id/header"
-        android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:orientation="horizontal" android:gravity="center_vertical" android:padding="14dp">
-        <TextView android:id="@+id/tvTitle" android:layout_width="0dp" android:layout_weight="1"
-            android:layout_height="wrap_content" android:text="Nodo DM"
-            android:textSize="22sp" android:textStyle="bold"/>
-        <TextView android:id="@+id/tvNode" android:layout_width="wrap_content"
-            android:layout_height="wrap_content" android:textSize="11sp" android:layout_marginEnd="8dp"/>
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnImport" style="@style/Widget.MaterialComponents.Button.TextButton"
-            android:layout_width="wrap_content" android:layout_height="40dp" android:minWidth="0dp"
-            android:text="Importar" android:textSize="16sp"/>
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnSettings" style="@style/Widget.MaterialComponents.Button.TextButton"
-            android:layout_width="wrap_content" android:layout_height="40dp" android:minWidth="0dp"
-            android:text="⚙" android:textSize="16sp"/>
-    </LinearLayout>
-
-    <ScrollView android:layout_width="match_parent" android:layout_height="0dp"
-        android:layout_weight="1" android:fillViewport="true">
-        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:orientation="vertical" android:padding="12dp">
-
-            <LinearLayout android:id="@+id/adder" android:layout_width="match_parent"
-                android:layout_height="wrap_content" android:orientation="vertical" android:padding="12dp">
-                <TextView android:id="@+id/tvAddTitle" android:layout_width="wrap_content"
-                    android:layout_height="wrap_content" android:text="Añadir descarga · o importa .txt + .sh"
-                    android:textStyle="bold" android:textSize="15sp"/>
-                <EditText android:id="@+id/etUrl" android:layout_width="match_parent"
-                    android:layout_height="wrap_content" android:minLines="2" android:maxLines="5"
-                    android:gravity="top" android:padding="10dp" android:layout_marginTop="8dp"
-                    android:textSize="12sp" android:inputType="textMultiLine|textUri"
-                    android:hint="Pega uno o varios enlaces (uno por línea)"/>
-                <EditText android:id="@+id/etName" android:layout_width="match_parent"
-                    android:layout_height="wrap_content" android:layout_marginTop="8dp"
-                    android:padding="10dp" android:textSize="13sp" android:singleLine="true"
-                    android:hint="Nombre (opcional, solo si es uno)"/>
-                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:orientation="horizontal" android:layout_marginTop="10dp">
-                    <com.google.android.material.button.MaterialButton android:id="@+id/btnAdd"
-                        android:layout_width="0dp" android:layout_weight="1" android:layout_height="46dp"
-                        android:text="Descargar" android:textAllCaps="false"/>
-                    <com.google.android.material.button.MaterialButton android:id="@+id/btnPaste"
-                        style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                        android:layout_width="wrap_content" android:layout_height="46dp"
-                        android:layout_marginStart="8dp" android:text="Pegar" android:textAllCaps="false"/>
-                </LinearLayout>
-            </LinearLayout>
-
-            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:orientation="horizontal" android:layout_marginTop="10dp">
-                <TextView android:id="@+id/tvActive" android:layout_width="0dp" android:layout_weight="1"
-                    android:layout_height="wrap_content" android:gravity="center" android:padding="10dp" android:textSize="12sp"/>
-                <TextView android:id="@+id/tvSpeed" android:layout_width="0dp" android:layout_weight="1"
-                    android:layout_height="wrap_content" android:gravity="center" android:padding="10dp"
-                    android:textSize="12sp" android:layout_marginStart="6dp"/>
-                <TextView android:id="@+id/tvDone" android:layout_width="0dp" android:layout_weight="1"
-                    android:layout_height="wrap_content" android:gravity="center" android:padding="10dp"
-                    android:textSize="12sp" android:layout_marginStart="6dp"/>
-            </LinearLayout>
-
-            <EditText android:id="@+id/etSearch" android:layout_width="match_parent"
-                android:layout_height="wrap_content" android:layout_marginTop="10dp"
-                android:padding="10dp" android:textSize="13sp" android:singleLine="true"
-                android:hint="Buscar por nombre…"/>
-
-            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:orientation="horizontal" android:layout_marginTop="8dp">
-                <com.google.android.material.button.MaterialButton android:id="@+id/chipAll"
-                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                    android:layout_width="0dp" android:layout_weight="1" android:layout_height="38dp"
-                    android:text="Todas" android:textSize="12sp" android:textAllCaps="false"/>
-                <com.google.android.material.button.MaterialButton android:id="@+id/chipActive"
-                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                    android:layout_width="0dp" android:layout_weight="1" android:layout_height="38dp"
-                    android:layout_marginStart="6dp" android:text="Activas" android:textSize="12sp" android:textAllCaps="false"/>
-                <com.google.android.material.button.MaterialButton android:id="@+id/chipDone"
-                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                    android:layout_width="0dp" android:layout_weight="1" android:layout_height="38dp"
-                    android:layout_marginStart="6dp" android:text="Listas" android:textSize="12sp" android:textAllCaps="false"/>
-                <com.google.android.material.button.MaterialButton android:id="@+id/btnSort"
-                    style="@style/Widget.MaterialComponents.Button.TextButton"
-                    android:layout_width="wrap_content" android:layout_height="38dp" android:minWidth="0dp"
-                    android:text="⇅" android:textSize="15sp"/>
-            </LinearLayout>
-
-            <androidx.recyclerview.widget.RecyclerView android:id="@+id/rv"
-                android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:layout_marginTop="10dp" android:nestedScrollingEnabled="false"/>
-
-            <TextView android:id="@+id/tvEmpty" android:layout_width="match_parent"
-                android:layout_height="wrap_content" android:gravity="center" android:padding="30dp"
-                android:text="Sin descargas. Pega un enlace o importa un .txt." android:textSize="13sp"/>
-
-            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:orientation="horizontal" android:layout_marginTop="6dp">
-                <com.google.android.material.button.MaterialButton android:id="@+id/btnPauseAll"
-                    style="@style/Widget.MaterialComponents.Button.TextButton"
-                    android:layout_width="0dp" android:layout_weight="1" android:layout_height="40dp"
-                    android:text="⏸ Todo" android:textSize="12sp" android:textAllCaps="false"/>
-                <com.google.android.material.button.MaterialButton android:id="@+id/btnResumeAll"
-                    style="@style/Widget.MaterialComponents.Button.TextButton"
-                    android:layout_width="0dp" android:layout_weight="1" android:layout_height="40dp"
-                    android:text="▶ Todo" android:textSize="12sp" android:textAllCaps="false"/>
-                <com.google.android.material.button.MaterialButton android:id="@+id/btnClear"
-                    style="@style/Widget.MaterialComponents.Button.TextButton"
-                    android:layout_width="0dp" android:layout_weight="1" android:layout_height="40dp"
-                    android:text="🧹 Listas" android:textSize="12sp" android:textAllCaps="false"/>
-            </LinearLayout>
-        </LinearLayout>
-    </ScrollView>
+<LinearLayout android:id="@+id/root" android:layout_width="match_parent" android:layout_height="match_parent" xmlns:android="http://schemas.android.com/apk/res/android" android:orientation="vertical">
+<LinearLayout android:id="@+id/header" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:padding="16dp">
+<TextView android:id="@+id/tvTitle" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Nodo DM" android:textSize="22sp" android:textStyle="bold"/>
+<TextView android:id="@+id/tvNode" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="11sp"/>
+<com.google.android.material.button.MaterialButton android:id="@+id/btnImport" android:layout_width="wrap_content" android:layout_height="44dp" style="@style/Widget.MaterialComponents.Button.TextButton" android:minWidth="0dp" android:text="Importar" />
+<com.google.android.material.button.MaterialButton android:id="@+id/btnSettings" android:layout_width="wrap_content" android:layout_height="44dp" style="@style/Widget.MaterialComponents.Button.TextButton" android:minWidth="0dp" android:text="⚙" android:textSize="20sp"/>
+</LinearLayout>
+<LinearLayout  android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:paddingHorizontal="8dp" android:paddingTop="10dp">
+<TextView android:id="@+id/tvActive" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:padding="12dp" android:layout_marginHorizontal="4dp" android:textSize="14sp" android:textStyle="bold"/>
+<TextView android:id="@+id/tvSpeed" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:padding="12dp" android:layout_marginHorizontal="4dp" android:textSize="14sp" android:textStyle="bold"/>
+<TextView android:id="@+id/tvDone" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center" android:padding="12dp" android:layout_marginHorizontal="4dp" android:textSize="14sp" android:textStyle="bold"/>
+</LinearLayout>
+<EditText android:id="@+id/etSearch" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_margin="12dp" android:padding="12dp" android:singleLine="true" android:textSize="14sp" android:hint="Buscar descargas…"/>
+<LinearLayout  android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:paddingHorizontal="8dp">
+<com.google.android.material.button.MaterialButton android:id="@+id/chipAll" android:layout_width="0dp" android:layout_height="40dp" style="@style/Widget.MaterialComponents.Button.OutlinedButton" android:minWidth="0dp" android:layout_weight="1" android:layout_marginHorizontal="4dp" android:text="Todas" />
+<com.google.android.material.button.MaterialButton android:id="@+id/chipActive" android:layout_width="0dp" android:layout_height="40dp" style="@style/Widget.MaterialComponents.Button.OutlinedButton" android:minWidth="0dp" android:layout_weight="1" android:layout_marginHorizontal="4dp" android:text="Activas" />
+<com.google.android.material.button.MaterialButton android:id="@+id/chipDone" android:layout_width="0dp" android:layout_height="40dp" style="@style/Widget.MaterialComponents.Button.OutlinedButton" android:minWidth="0dp" android:layout_weight="1" android:layout_marginHorizontal="4dp" android:text="Listas" />
+<com.google.android.material.button.MaterialButton android:id="@+id/btnSort" android:layout_width="wrap_content" android:layout_height="40dp" style="@style/Widget.MaterialComponents.Button.TextButton" android:minWidth="0dp" android:text="⇅" />
+</LinearLayout>
+<FrameLayout  android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" >
+<androidx.recyclerview.widget.RecyclerView android:id="@+id/rv" android:layout_width="match_parent" android:layout_height="match_parent" android:padding="12dp" android:clipToPadding="false"/>
+<TextView android:id="@+id/tvEmpty" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:padding="30dp" android:text="📥&#10;&#10;Sin descargas&#10;Toca «+ Nueva» o «Importar» (.txt + .sh)" android:textSize="15sp"/>
+</FrameLayout>
+<LinearLayout android:id="@+id/adder" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="14dp" android:layout_margin="10dp" android:visibility="gone">
+<TextView android:id="@+id/tvAddTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Nueva descarga" android:textSize="16sp" android:textStyle="bold"/>
+<EditText android:id="@+id/etUrl" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:padding="10dp" android:minLines="2" android:maxLines="4" android:gravity="top" android:textSize="13sp" android:inputType="textMultiLine|textUri" android:hint="Enlaces, uno por línea"/>
+<EditText android:id="@+id/etName" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:padding="10dp" android:singleLine="true" android:textSize="13sp" android:hint="Nombre (opcional)"/>
+<LinearLayout  android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" >
+<com.google.android.material.button.MaterialButton android:id="@+id/btnPaste" android:layout_width="wrap_content" android:layout_height="48dp" style="@style/Widget.MaterialComponents.Button.OutlinedButton" android:minWidth="0dp" android:text="Pegar" />
+<com.google.android.material.button.MaterialButton android:id="@+id/btnAdd" android:layout_width="0dp" android:layout_height="48dp" android:layout_weight="1" android:layout_marginStart="8dp" android:text="Descargar" />
+</LinearLayout>
+</LinearLayout>
+<LinearLayout  android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:padding="8dp">
+<com.google.android.material.button.MaterialButton android:id="@+id/btnPauseAll" android:layout_width="wrap_content" android:layout_height="48dp" style="@style/Widget.MaterialComponents.Button.TextButton" android:minWidth="0dp" android:text="⏸ Todo" />
+<com.google.android.material.button.MaterialButton android:id="@+id/btnResumeAll" android:layout_width="wrap_content" android:layout_height="48dp" style="@style/Widget.MaterialComponents.Button.TextButton" android:minWidth="0dp" android:text="▶ Todo" />
+<com.google.android.material.button.MaterialButton android:id="@+id/btnClear" android:layout_width="wrap_content" android:layout_height="48dp" style="@style/Widget.MaterialComponents.Button.TextButton" android:minWidth="0dp" android:text="🧹 Limpiar" />
+<View  android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
+<com.google.android.material.button.MaterialButton android:id="@+id/btnNew" android:layout_width="wrap_content" android:layout_height="52dp" android:text="+ Nueva" />
+</LinearLayout>
 </LinearLayout>

@@ -27,6 +27,11 @@ class JobAdapter(
         val j = items[pos]; val b = h.b; val p = Theme.cur()
         b.root.background = Theme.card(b.root, p)
         b.tvName.setTextColor(p.text)
+        b.tvName.text = j.name
+        b.tvIcon.background = Theme.bar(b.tvIcon, p.line, 12f)
+        b.tvIcon.text = when (Util.mime(j.name).substringBefore('/')) {
+            "video" -> "🎬"; "audio" -> "🎵"; "image" -> "🖼"; else -> "📄"
+        }
         b.tvSize.setTextColor(p.muted); b.tvMeta.setTextColor(p.muted)
         b.track.background = Theme.bar(b.track, p.line)
         b.tvState.text = when (j.state) {
