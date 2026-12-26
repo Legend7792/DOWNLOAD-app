@@ -16,6 +16,11 @@ class JobAdapter(
 ) : RecyclerView.Adapter<JobAdapter.VH>() {
 
     var items: List<Job> = emptyList()
+    var headers: Map<String, String> = emptyMap()
+    val selected = HashSet<String>()
+    var onSelect: () -> Unit = {}
+
+    private fun toggle(id: String) { if (!selected.remove(id)) selected.add(id); onSelect() }
     inner class VH(val b: ItemJobBinding) : RecyclerView.ViewHolder(b.root)
 
     override fun onCreateViewHolder(p: ViewGroup, t: Int) =
@@ -29,9 +34,19 @@ class JobAdapter(
         b.tvName.setTextColor(p.text)
         b.tvName.text = j.name
         b.tvIcon.background = Theme.bar(b.tvIcon, p.line, 12f)
-        b.tvIcon.text = when (Util.mime(j.name).substringBefore('/')) {
-            "video" -> "🎬"; "audio" -> "🎵"; "image" -> "🖼"; else -> "📄"
+        val icon = when (Util.mime(j.name).substringBefore('/')) {
+            "video" -> R.drawable.ic_play; "audio" -> R.drawable.ic_music
+            "image" -> R.drawable.ic_image; else -> R.drawable.ic_file
         }
+        b.tvIcon.text = ""
+        b.tvIcon.foreground = androidx.core.content.ContextCompat.getDrawable(b.root.context, icon)
+        b.tvIcon.foregroundGravity = android.view.Gravity.CENTER
+        b.tvIcon.foregroundTintList = android.content.res.ColorStateList.valueOf(p.accent)
+        b.tvSerie.visibility = if (headers[j.id] == null) View.GONE else View.VISIBLE
+        b.tvSerie.text = headers[j.id] ?: ""
+        b.tvSerie.setTextColor(p.accent)
+        b.root.foreground = if (j.id in selected)
+            android.graphics.drawable.ColorDrawable((p.accent and 0x00FFFFFF) or 0x40000000) else null
         b.tvSize.setTextColor(p.muted); b.tvMeta.setTextColor(p.muted)
         b.track.background = Theme.bar(b.track, p.line)
         b.tvState.text = when (j.state) {
@@ -73,6 +88,7 @@ class JobAdapter(
                 show()
             }
         }
-        b.root.setOnClickListener { onDetail(j) }
+        b.root.setOnClickListener { if (selected.isEmpty()) onDetail(j) else toggle(j.id) }
+        b.root.setOnLongClickListener { toggle(j.id); true }
     }
 }

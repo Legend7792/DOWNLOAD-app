@@ -31,6 +31,8 @@ class DownloadService : Service() {
         val n = Manager.summary()
         if (Build.VERSION.SDK_INT >= 29) startForeground(Manager.SUMMARY_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         else startForeground(Manager.SUMMARY_ID, n)
+        running = true
+        Manager.stopIfIdle()
         return START_STICKY
     }
 

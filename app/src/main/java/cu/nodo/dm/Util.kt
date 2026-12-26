@@ -69,6 +69,10 @@ object Util {
     fun serie(name: String): String? =
         SERIE.find(name)?.groupValues?.get(1)?.trim(' ', '.', '-', '_')?.ifEmpty { null }
 
+    /** Número de capítulo al final del nombre, si lo hay. */
+    fun episode(name: String): Int? =
+        Regex("(\\d{1,4})(?:\\s*[\\[(].*)?\\.\\w{2,5}$").find(name)?.groupValues?.get(1)?.toIntOrNull()
+
     /** Clave para ordenar "2" antes que "10". */
     fun natural(s: String): String =
         Regex("\\d+").replace(s.lowercase()) { it.value.padStart(12, '0') }

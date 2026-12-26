@@ -164,6 +164,7 @@ object Manager {
         j.cancel.set(false); j.pause.set(false)
         j.state = State.PROBE; j.error = ""
         j.busy = true
+        j.counted = bytesOf(j)
         pool.submit {
             try { worker(j) }
             catch (e: Exception) {
@@ -187,6 +188,10 @@ object Manager {
         if (j.cancel.get() || j.pause.get()) return
         val net = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
         if (net.activeNetwork == null) {
+            if (j.offlineSince == 0L) j.offlineSince = System.currentTimeMillis()
+            if (System.currentTimeMillis() - j.offlineSince > 600_000) {
+                j.state = State.PAUSED; j.error = "Sin conexión: toca Reanudar"; return
+            }
             j.state = State.QUEUED; j.error = "Esperando conexión"
             j.notBefore = System.currentTimeMillis() + 4800
             main.postDelayed({ pump() }, 5000)
@@ -201,10 +206,16 @@ object Manager {
         main.postDelayed({ if (j.state == State.QUEUED) pump() }, wait)
     }
 
-    fun resume(id: String) { jobs[id]?.let { it.again = it.busy; it.state = State.QUEUED; it.error = ""; it.attempts = 0; it.notBefore = 0; DownloadService.start(ctx); pump(); fire() } }
-    fun pause(id: String) { jobs[id]?.let { it.again = false; it.pause.set(true); if (it.state == State.QUEUED) it.state = State.PAUSED; persist(); fire() } }
-    fun cancel(id: String) { jobs[id]?.let { it.cancel.set(true); if (it.state == State.QUEUED) it.state = State.CANCELLED; persist(); fire() } }
-    fun pauseAll() { all().forEach { if (it.active || it.state == State.QUEUED) { it.again = false; it.pause.set(true); it.state = State.PAUSED } }; fire() }
+    fun stopIfIdle() { if (activeCount() == 0 && queuedCount() == 0) DownloadService.stop(ctx) }
+
+    fun exportText(): String = all().joinToString("\n") {
+        it.url + "\nren '" + Util.hashOf(it.url) + "' '" + it.name.replace("'", "'\\''") + "'"
+    }
+
+    fun resume(id: String) { jobs[id]?.let { it.again = it.busy; it.state = State.QUEUED; it.error = ""; it.attempts = 0; it.notBefore = 0; it.offlineSince = 0; DownloadService.start(ctx); pump(); fire() } }
+    fun pause(id: String) { jobs[id]?.let { it.again = false; it.pause.set(true); if (it.state == State.QUEUED) it.state = State.PAUSED; persist(); fire(); stopIfIdle() } }
+    fun cancel(id: String) { jobs[id]?.let { it.cancel.set(true); if (it.state == State.QUEUED) it.state = State.CANCELLED; persist(); fire(); stopIfIdle() } }
+    fun pauseAll() { all().forEach { if (it.active || it.state == State.QUEUED) { it.again = false; it.pause.set(true); it.state = State.PAUSED } }; persist(); fire(); stopIfIdle() }
     fun resumeAll() { all().forEach { if (it.state == State.PAUSED || it.state == State.ERROR) { it.again = it.busy; if (!it.busy) it.pause.set(false); it.notBefore = 0; it.state = State.QUEUED } }; if (queuedCount() > 0) DownloadService.start(ctx); pump(); fire() }
     fun clearDone() { all().filter { it.state == State.DONE }.forEach { jobs.remove(it.id) }; persist(); fire() }
 
@@ -228,6 +239,7 @@ object Manager {
         j.node = ip
         val p = Net.probe(j.url, ip, ins)
         if (p.code >= 400) { j.state = State.ERROR; j.error = "HTTP ${p.code} (enlace caducado o nodo mal)"; maybeRetry(j); return }
+        j.offlineSince = 0
         j.total = p.total; j.ctype = p.ctype; j.etag = p.etag; j.ranges = p.ranges
         j.ext = Util.extFor(p.ctype)
         if (j.name.isBlank() || j.name == "archivo") {
@@ -465,7 +477,7 @@ object Manager {
                 j.node = o.optString("node"); j.savedPath = o.optString("savedPath")
                 j.savedUri = o.optString("savedUri"); j.createdAt = o.optLong("at", System.currentTimeMillis())
                 j.state = runCatching { State.valueOf(o.getString("state")) }.getOrDefault(State.PAUSED)
-                if (j.active) j.state = State.PAUSED
+                if (j.active) j.state = State.QUEUED
                 j.done = if (j.state == State.DONE) j.total else bytesOf(j)
                 jobs[j.id] = j
             }

@@ -73,6 +73,7 @@ class MainActivity : AppCompatActivity() {
         Manager.onChange = { refresh() }
 
         b.btnNew.setOnClickListener {
+            if (adapter.selected.isNotEmpty()) { clearSelection(); return@setOnClickListener }
             val show = b.adder.visibility != View.VISIBLE
             b.adder.visibility = if (show) View.VISIBLE else View.GONE
             b.btnNew.text = if (show) "Cerrar" else "Nueva"
@@ -95,23 +96,50 @@ class MainActivity : AppCompatActivity() {
             if (t.isEmpty()) toast("Portapapeles vacío") else b.etUrl.setText(t)
         }
         b.btnImport.setOnClickListener { pickTxt.launch(arrayOf("*/*")) }
-        b.btnSettings.setOnClickListener { settings() }
+        b.btnSettings.setOnClickListener { v ->
+            android.widget.PopupMenu(this, v).apply {
+                menu.add("Ajustes").setOnMenuItemClickListener { settings(); true }
+                menu.add("Exportar lista").setOnMenuItemClickListener { exportDoc.launch("nodo-lista.txt"); true }
+                show()
+            }
+        }
+        adapter.onSelect = { paintSelection() }
         b.btnSort.setOnClickListener { Prefs.sort = (Prefs.sort + 1) % 4; refresh(); toast(sortName()) }
         b.chipAll.setOnClickListener { filter = 0; refresh() }
         b.chipActive.setOnClickListener { filter = 1; refresh() }
         b.chipQueue.setOnClickListener { filter = 3; refresh() }
         b.chipDone.setOnClickListener { filter = 2; refresh() }
-        b.btnPauseAll.setOnClickListener { Manager.pauseAll(); toast("Todo en pausa") }
-        b.btnResumeAll.setOnClickListener { Manager.resumeAll(); toast("Reanudado") }
-        b.btnClear.setOnClickListener { Manager.clearDone(); toast("Lista de completadas limpiada") }
+        b.btnPauseAll.setOnClickListener {
+            if (adapter.selected.isEmpty()) { Manager.pauseAll(); toast("Todo en pausa") }
+            else {
+                Manager.all().filter { it.id in adapter.selected && (it.active || it.state == State.QUEUED) }.forEach { Manager.pause(it.id) }
+                clearSelection()
+            }
+        }
+        b.btnResumeAll.setOnClickListener {
+            if (adapter.selected.isEmpty()) { Manager.resumeAll(); toast("Reanudado") }
+            else {
+                Manager.all().filter { it.id in adapter.selected && !it.active && it.state != State.DONE }.forEach { Manager.resume(it.id) }
+                clearSelection()
+            }
+        }
+        b.btnClear.setOnClickListener {
+            if (adapter.selected.isEmpty()) { Manager.clearDone(); toast("Lista de completadas limpiada") }
+            else dlg().setTitle("Quitar ${adapter.selected.size} de la lista")
+                .setMessage("Los archivos terminados no se borran. Lo descargado a medias sí.")
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Quitar") { _, _ -> adapter.selected.toList().forEach { Manager.delete(it) }; clearSelection() }
+                .show()
+        }
         b.etSearch.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, a: Int, c: Int, d: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, c: Int, d: Int) { query = s?.toString() ?: ""; refresh() }
             override fun afterTextChanged(s: Editable?) {}
         })
 
-        if (Manager.queuedCount() > 0) DownloadService.start(this)
-        handleIntent(intent); askPermissions(); applyTheme(); refresh()
+        if (Manager.activeCount() + Manager.queuedCount() > 0) DownloadService.start(this)
+        if (s == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) handleIntent(intent)
+        askPermissions(); applyTheme(); refresh()
     }
 
     override fun onNewIntent(i: Intent?) { super.onNewIntent(i); handleIntent(i) }
@@ -197,7 +225,25 @@ class MainActivity : AppCompatActivity() {
             else -> list
         }
         adapter.items = list
-        val now = list.map { "${it.id}|${it.state}|${it.done}|${it.speed}|${it.name}|${it.error}|${it.savedPath}" }
+        val heads = HashMap<String, String>()
+        if (Prefs.sort == 2) {
+            val eps = Manager.all().mapNotNull { j -> Util.serie(j.name)?.let { it to Util.episode(j.name) } }
+                .groupBy({ it.first }, { it.second })
+            var last: String? = null
+            list.forEach { j ->
+                val serie = Util.serie(j.name)
+                if (serie != null && serie != last) {
+                    val found = eps[serie].orEmpty().filterNotNull().distinct().sorted()
+                    val miss = if (found.size > 1 && found.last() - found.first() < 500)
+                        (found.first()..found.last()).filter { it !in found } else emptyList()
+                    heads[j.id] = "$serie · ${eps[serie]?.size ?: 0} en lista" +
+                        if (miss.isEmpty()) "" else " · faltan ${miss.take(8).joinToString()}" + if (miss.size > 8) "…" else ""
+                }
+                last = serie
+            }
+        }
+        adapter.headers = heads
+        val now = list.map { "${it.id}|${it.state}|${it.done}|${it.speed}|${it.name}|${it.error}|${it.savedPath}|${heads[it.id]}|${it.id in adapter.selected}" }
         if (now.map { it.substringBefore('|') } == shown.map { it.substringBefore('|') })
             now.indices.filter { now[it] != shown[it] }.forEach { adapter.notifyItemChanged(it, 0) }
         else adapter.notifyDataSetChanged()
@@ -212,7 +258,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun confirmDelete(j: Job) {
-        MaterialAlertDialogBuilder(this).setTitle("Quitar de la lista").setMessage(
+        dlg().setTitle("Quitar de la lista").setMessage(
             j.name + if (j.state == State.DONE) "\n\nEl archivo descargado NO se borra del teléfono."
                      else "\n\nSe perderá lo descargado a medias.")
             .setNegativeButton("Cancelar", null)
@@ -231,7 +277,7 @@ class MainActivity : AppCompatActivity() {
             if (j.error.isNotEmpty()) appendLine("Error: ${j.error}")
             appendLine(); appendLine(j.url)
         }
-        MaterialAlertDialogBuilder(this).setTitle(j.name).setMessage(msg)
+        dlg().setTitle(j.name).setMessage(msg)
             .setPositiveButton("Cerrar", null)
             .setNegativeButton("Compartir") { _, _ -> share(j) }
             .setNeutralButton("Copiar enlace") { _, _ ->
@@ -262,23 +308,24 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun settings() {
-        val v = DialogSettingsBinding.inflate(layoutInflater)
+        val v = DialogSettingsBinding.inflate(
+            if (Prefs.theme == 4) layoutInflater.cloneInContext(android.view.ContextThemeWrapper(this, R.style.DlgClaro)) else layoutInflater)
         settingsBinding = v
-        v.spTheme.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, Theme.ALL.map { it.name })
+        v.spTheme.adapter = ArrayAdapter(v.root.context, android.R.layout.simple_spinner_dropdown_item, Theme.ALL.map { it.name })
         v.spTheme.setSelection(Prefs.theme.coerceIn(0, Theme.ALL.size - 1))
         v.tvFolder.text = if (Prefs.folderUri.isEmpty()) "Descargas (por defecto)" else Uri.parse(Prefs.folderUri).lastPathSegment ?: "Carpeta elegida"
         v.btnFolder.setOnClickListener { pickFolder.launch(null) }
         v.btnFolderReset.setOnClickListener { Prefs.folderUri = ""; v.tvFolder.text = "Descargas (por defecto)" }
         v.etIp.setText(Prefs.ip)
         v.etCap.setText(Prefs.capKb.toString())
-        v.spThreads.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, (1..16).map { "$it" })
+        v.spThreads.adapter = ArrayAdapter(v.root.context, android.R.layout.simple_spinner_dropdown_item, (1..16).map { "$it" })
         v.spThreads.setSelection(Prefs.threads - 1)
-        v.spActive.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, (1..6).map { "$it" })
+        v.spActive.adapter = ArrayAdapter(v.root.context, android.R.layout.simple_spinner_dropdown_item, (1..6).map { "$it" })
         v.spActive.setSelection(Prefs.maxActive - 1)
-        v.spRetry.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, (0..10).map { "$it" })
+        v.spRetry.adapter = ArrayAdapter(v.root.context, android.R.layout.simple_spinner_dropdown_item, (0..10).map { "$it" })
         v.spRetry.setSelection(Prefs.retries)
         v.swMd5.isChecked = Prefs.md5; v.swNotif.isChecked = Prefs.notif; v.swInsecure.isChecked = Prefs.insecure
-        MaterialAlertDialogBuilder(this).setTitle("Ajustes").setView(v.root)
+        dlg().setTitle("Ajustes").setView(v.root)
             .setNegativeButton("Cancelar", null)
             .setPositiveButton("Guardar") { _, _ ->
                 Prefs.theme = v.spTheme.selectedItemPosition
@@ -292,6 +339,27 @@ class MainActivity : AppCompatActivity() {
                 settingsBinding = null
                 applyTheme(); refresh(); toast("Guardado")
             }.show()
+    }
+
+    private val exportDoc = registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { u ->
+        if (u != null) try {
+            contentResolver.openOutputStream(u)?.use { it.write(Manager.exportText().toByteArray()) }
+            toast("Lista exportada")
+        } catch (e: Exception) { toast("No pude exportar") }
+    }
+
+    private fun dlg() = if (Prefs.theme == 4) MaterialAlertDialogBuilder(this, R.style.DlgClaro)
+                        else MaterialAlertDialogBuilder(this)
+
+    private fun clearSelection() { adapter.selected.clear(); paintSelection() }
+
+    private fun paintSelection() {
+        val n = adapter.selected.size
+        b.btnPauseAll.text = if (n == 0) "Todo" else "($n)"
+        b.btnResumeAll.text = if (n == 0) "Todo" else "($n)"
+        b.btnClear.text = if (n == 0) "Limpiar" else "Quitar"
+        b.btnNew.text = if (n > 0) "Cancelar" else if (b.adder.visibility == View.VISIBLE) "Cerrar" else "Nueva"
+        refresh()
     }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
