@@ -11,12 +11,13 @@ class DownloadService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val n = Manager.notification()
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(Manager.NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(Manager.NOTIF_ID, n)
+        when (intent?.action) {
+            "PAUSE" -> intent.getStringExtra("id")?.let { Manager.pause(it) }
+            "CANCEL" -> intent.getStringExtra("id")?.let { Manager.cancel(it) }
         }
+        val n = Manager.summary()
+        if (Build.VERSION.SDK_INT >= 29) startForeground(Manager.SUMMARY_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        else startForeground(Manager.SUMMARY_ID, n)
         return START_STICKY
     }
 

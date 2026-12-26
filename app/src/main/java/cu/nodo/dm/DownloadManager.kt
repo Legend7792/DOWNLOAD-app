@@ -2,15 +2,18 @@ package cu.nodo.dm
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import androidx.core.app.NotificationCompat
-import androidx.core.content.FileProvider
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -20,74 +23,124 @@ import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
+/** Freno global de velocidad (token bucket). 0 = sin límite. */
+object Rate {
+    private var tokens = 0.0
+    private var last = System.nanoTime()
+    @Synchronized fun take(n: Int) {
+        val cap = Prefs.capKb * 1024L
+        if (cap <= 0) return
+        val now = System.nanoTime()
+        tokens = minOf(cap * 0.25, tokens + (now - last) / 1e9 * cap)
+        last = now
+        if (tokens < n) {
+            val wait = (n - tokens) / cap
+            tokens = 0.0
+            try { Thread.sleep((wait * 1000).toLong().coerceIn(1, 400)) } catch (_: InterruptedException) {}
+        } else tokens -= n
+    }
+}
+
 object Manager {
     const val CHANNEL = "nodo_dl"
-    const val NOTIF_ID = 1001
+    const val SUMMARY_ID = 1001
 
     private lateinit var ctx: Context
     private val jobs = ConcurrentHashMap<String, Job>()
     private val pool = Executors.newCachedThreadPool()
     private val main = Handler(Looper.getMainLooper())
     var onChange: (() -> Unit)? = null
-    private var lastTick = 0L
-    private var lastBytes = 0L
-    private var lastPersist = 0L
+    private val lastTick = ConcurrentHashMap<String, Pair<Long, Long>>()
 
     fun init(c: Context) {
         ctx = c.applicationContext
-        val nm = ctx.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) {
-            nm.createNotificationChannel(
-                NotificationChannel(CHANNEL, "Descargas", NotificationManager.IMPORTANCE_LOW)
-            )
+            c.getSystemService(NotificationManager::class.java).createNotificationChannel(
+                NotificationChannel(CHANNEL, "Descargas", NotificationManager.IMPORTANCE_LOW))
         }
-        load()
+        load(); pump()
     }
 
     fun all(): List<Job> = jobs.values.sortedByDescending { it.createdAt }
-    fun get(id: String): Job? = jobs[id]
-    fun activeCount(): Int = all().count { it.active }
-    fun totalSpeed(): Double = all().filter { it.active }.sumOf { it.speed }
+    fun get(id: String) = jobs[id]
+    fun activeCount() = all().count { it.active }
+    fun queuedCount() = all().count { it.state == State.QUEUED }
+    fun totalSpeed() = all().filter { it.active }.sumOf { it.speed }
+    fun totalDone() = all().sumOf { it.done }
 
-    private fun dir(): File = File(ctx.filesDir, "downloads").apply { mkdirs() }
+    private fun dir() = File(ctx.filesDir, "downloads").apply { mkdirs() }
     fun partOf(j: Job) = File(dir(), j.id + ".part")
     fun segOf(j: Job, i: Int) = File(dir(), j.id + ".part.$i")
     fun finalOf(j: Job) = File(dir(), j.id + ".bin")
 
     fun bytesOf(j: Job): Long {
         var n = partOf(j).let { if (it.exists()) it.length() else 0L }
-        for (i in 0 until j.threads) {
-            val f = segOf(j, i); if (f.exists()) n += f.length()
-        }
+        for (i in 0 until j.threads) segOf(j, i).let { if (it.exists()) n += it.length() }
         return n
     }
 
+    // ---- alta y cola -------------------------------------------------------
     fun add(rawUrl: String, rawName: String): String? {
         val url = Util.extract(rawUrl)
         if (url.isEmpty()) return "No reconozco un enlace de toDus ahí."
         if (all().any { it.url == url && it.state != State.ERROR && it.state != State.CANCELLED })
             return "Ese enlace ya está en la lista."
         val j = Job(url, Util.sanitize(rawName))
-        j.threads = Prefs.threads
-        j.node = Prefs.ip
+        j.threads = Prefs.threads; j.node = Prefs.ip
         jobs[j.id] = j
-        start(j)
-        DownloadService.start(ctx)
-        notifyNow()
-        fire()
+        DownloadService.start(ctx); persist(); pump(); fire()
         return null
     }
 
-    fun resume(id: String) {
-        val j = jobs[id] ?: return
-        if (j.active) return
-        j.cancel.set(false); j.pause.set(false)
-        j.error = ""; j.state = State.PROBE
-        start(j); DownloadService.start(ctx); fire()
+    /** Importa un .txt (o texto pegado): una línea por enlace. Devuelve cuántos añadió. */
+    fun addMany(text: String): Int {
+        var n = 0
+        text.split('\n', '\r').forEach { line ->
+            if (Util.extract(line).isNotEmpty() && add(line, "") == null) n++
+        }
+        return n
     }
 
+    private fun pump() {
+        val slots = Prefs.maxActive - activeCount()
+        if (slots <= 0) return
+        all().filter { it.state == State.QUEUED }.sortedBy { it.createdAt }.take(slots).forEach { launch(it) }
+    }
+
+    private fun launch(j: Job) {
+        j.cancel.set(false); j.pause.set(false)
+        j.state = State.PROBE; j.error = ""
+        pool.submit {
+            try { worker(j) }
+            catch (e: Exception) {
+                j.state = State.ERROR
+                j.error = (e.javaClass.simpleName + ": " + (e.message ?: "")).take(160)
+                maybeRetry(j)
+            } finally {
+                j.speed = 0.0
+                persist(); fire(); notifyJob(j)
+                main.post { pump() }
+                if (activeCount() == 0 && queuedCount() == 0) DownloadService.stop(ctx)
+            }
+        }
+    }
+
+    private fun maybeRetry(j: Job) {
+        if (j.cancel.get() || j.pause.get()) return
+        if (j.attempts >= Prefs.retries) return
+        j.attempts++
+        val wait = 3000L * j.attempts
+        j.state = State.QUEUED
+        j.error = "Reintento ${j.attempts}/${Prefs.retries} en ${wait / 1000}s"
+        main.postDelayed({ if (j.state == State.QUEUED) pump() }, wait)
+    }
+
+    fun resume(id: String) { jobs[id]?.let { it.state = State.QUEUED; it.error = ""; pump(); fire() } }
     fun pause(id: String) { jobs[id]?.pause?.set(true) }
     fun cancel(id: String) { jobs[id]?.cancel?.set(true) }
+    fun pauseAll() { all().forEach { if (it.active || it.state == State.QUEUED) { it.pause.set(true); it.state = State.PAUSED } }; fire() }
+    fun resumeAll() { all().forEach { if (it.state == State.PAUSED || it.state == State.ERROR) { it.pause.set(false); it.state = State.QUEUED } }; pump(); fire() }
+    fun clearDone() { all().filter { it.state == State.DONE }.forEach { jobs.remove(it.id) }; persist(); fire() }
 
     fun delete(id: String) {
         val j = jobs[id] ?: return
@@ -95,32 +148,21 @@ object Manager {
         partOf(j).delete(); finalOf(j).delete()
         for (i in 0 until 16) segOf(j, i).delete()
         jobs.remove(id); persist(); fire()
-        if (activeCount() == 0) DownloadService.stop(ctx)
+        ctx.getSystemService(NotificationManager::class.java).cancel(id.hashCode())
+        if (activeCount() == 0 && queuedCount() == 0) DownloadService.stop(ctx)
     }
 
-    private fun start(j: Job) {
-        pool.submit {
-            try { worker(j) }
-            catch (e: Exception) {
-                j.state = State.ERROR
-                j.error = (e.javaClass.simpleName + ": " + (e.message ?: "")).take(160)
-            } finally {
-                j.speed = 0.0
-                persist(); fire(); notifyNow()
-                if (activeCount() == 0) DownloadService.stop(ctx)
-            }
-        }
-    }
-
+    // ---- trabajo -----------------------------------------------------------
     private fun worker(j: Job) {
         val ip = Prefs.ip; val ins = Prefs.insecure
         j.node = ip
         val p = Net.probe(j.url, ip, ins)
-        if (p.code >= 400) { j.state = State.ERROR; j.error = "HTTP ${p.code} (enlace caducado o nodo mal)"; return }
+        if (p.code >= 400) { j.state = State.ERROR; j.error = "HTTP ${p.code} (enlace caducado o nodo mal)"; maybeRetry(j); return }
         j.total = p.total; j.ctype = p.ctype; j.etag = p.etag; j.ranges = p.ranges
         j.ext = Util.extFor(p.ctype)
         if (j.name.isBlank() || j.name == "archivo") {
-            val cd = Regex("filename\\*?=\"?([^\";]+)", RegexOption.IGNORE_CASE).find(p.disposition)?.groupValues?.get(1)
+            val cd = Regex("filename\\*?=\"?([^\";]+)", RegexOption.IGNORE_CASE)
+                .find(p.disposition)?.groupValues?.get(1)
             j.name = Util.sanitize(cd ?: ("todus_" + j.url.substringAfterLast('/').takeLast(9) + j.ext))
         }
         if (!j.name.contains('.') && j.ext.isNotEmpty()) j.name += j.ext
@@ -129,42 +171,35 @@ object Manager {
         if (j.total > 0 && fin.exists() && fin.length() == j.total) { finish(j, fin); return }
 
         j.state = State.DOWNLOAD
-        val multi = j.ranges && j.total > 4L * 1024 * 1024 && j.threads > 1
-        if (multi) {
+        val brake: (Int) -> Unit = { Rate.take(it) }
+
+        if (j.ranges && j.total > 4L * 1024 * 1024 && j.threads > 1) {
             val n = j.threads; val seg = j.total / n
-            val threads = ArrayList<Thread>()
+            val hs = ArrayList<Thread>()
             for (i in 0 until n) {
-                val s = i * seg
-                val e = if (i == n - 1) j.total - 1 else s + seg - 1
-                val t = Thread {
+                val s = i * seg; val e = if (i == n - 1) j.total - 1 else s + seg - 1
+                hs.add(Thread {
                     val f = segOf(j, i)
-                    for (att in 1..4) {
+                    for (a in 1..4) {
                         if (j.cancel.get() || j.pause.get()) return@Thread
                         val have = if (f.exists()) f.length() else 0L
                         if (have >= e - s + 1) return@Thread
                         try {
-                            Net.range(j.url, s + have, e, f, ip, ins, 0, j)
+                            Net.range(j.url, s + have, e, f, ip, ins, j, brake)
                             if (f.length() == e - s + 1) return@Thread
                         } catch (_: Exception) { Thread.sleep(1500) }
                     }
-                }
-                t.start(); threads.add(t)
+                }.apply { start() })
             }
-            val tick = Thread {
-                while (threads.any { it.isAlive }) {
-                    tickProgress(j); Thread.sleep(500)
-                }
-            }
-            tick.start()
-            threads.forEach { it.join() }
-            tick.join()
+            val tick = Thread { while (hs.any { it.isAlive }) { tickProgress(j); Thread.sleep(600) } }.apply { start() }
+            hs.forEach { it.join() }; tick.join()
             if (j.cancel.get()) { j.state = State.CANCELLED; return }
             if (j.pause.get()) { j.state = State.PAUSED; return }
             for (i in 0 until n) {
                 val s = i * seg; val e = if (i == n - 1) j.total - 1 else s + seg - 1
                 val f = segOf(j, i)
                 if (!f.exists() || f.length() != e - s + 1) {
-                    j.state = State.ERROR; j.error = "Segmentos incompletos. Reanuda para continuar."; return
+                    j.state = State.ERROR; j.error = "Segmentos incompletos"; maybeRetry(j); return
                 }
             }
             FileOutputStream(fin).use { out ->
@@ -174,53 +209,38 @@ object Manager {
         } else {
             val part = partOf(j)
             val have = if (part.exists()) part.length() else 0L
-            if (j.ranges && have > 0 && j.total > have) {
-                val t = Thread { tickLoop(j) }; t.start()
-                Net.range(j.url, have, j.total - 1, part, ip, ins, Prefs.capKb * 1024L, j)
-                t.join()
-            } else {
-                if (have > 0) part.delete()
-                val t = Thread { tickLoop(j) }; t.start()
-                Net.full(j.url, part, ip, ins, Prefs.capKb * 1024L, j) { }
-                t.join()
-            }
+            val tick = Thread { while (j.active && !j.cancel.get() && !j.pause.get()) { tickProgress(j); Thread.sleep(600) } }.apply { start() }
+            if (j.ranges && have > 0 && j.total > have) Net.range(j.url, have, j.total - 1, part, ip, ins, j, brake)
+            else { if (have > 0) part.delete(); Net.full(j.url, part, ip, ins, j, brake) }
+            tick.join()
             if (j.cancel.get()) { j.state = State.CANCELLED; return }
             if (j.pause.get()) { j.state = State.PAUSED; return }
             part.renameTo(fin)
         }
 
         if (j.total > 0 && fin.length() != j.total) {
-            j.state = State.ERROR; j.error = "Incompleto ${fin.length()}/${j.total}. Reanuda."; return
+            j.state = State.ERROR; j.error = "Incompleto ${fin.length()}/${j.total}"; maybeRetry(j); return
         }
         if (Prefs.md5 && j.etag.matches(Regex("[0-9a-f]{32}"))) {
             val md = MessageDigest.getInstance("MD5")
-            FileInputStream(fin).use { ins2 ->
-                val b = ByteArray(1 shl 20)
-                while (true) { val n = ins2.read(b); if (n == -1) break; md.update(b, 0, n) }
+            FileInputStream(fin).use { s -> val b = ByteArray(1 shl 20); while (true) { val n = s.read(b); if (n == -1) break; md.update(b, 0, n) } }
+            if (md.digest().joinToString("") { "%02x".format(it) } != j.etag) {
+                j.state = State.ERROR; j.error = "MD5 no coincide"; maybeRetry(j); return
             }
-            val hex = md.digest().joinToString("") { "%02x".format(it) }
-            if (hex != j.etag) { j.state = State.ERROR; j.error = "MD5 no coincide (corrupción)"; return }
         }
         finish(j, fin)
-    }
-
-    private fun tickLoop(j: Job) {
-        while (j.active && !j.cancel.get() && !j.pause.get()) {
-            tickProgress(j); Thread.sleep(500)
-        }
     }
 
     private fun tickProgress(j: Job) {
         j.done = bytesOf(j)
         val now = System.currentTimeMillis()
-        if (lastTick == 0L) { lastTick = now; lastBytes = j.done }
-        val dt = (now - lastTick) / 1000.0
-        if (dt >= 0.5) {
-            j.speed = maxOf(0.0, (j.done - lastBytes) / dt)
-            lastTick = now; lastBytes = j.done
+        val prev = lastTick[j.id]
+        if (prev == null) lastTick[j.id] = now to j.done
+        else {
+            val dt = (now - prev.first) / 1000.0
+            if (dt >= 0.6) { j.speed = maxOf(0.0, (j.done - prev.second) / dt); lastTick[j.id] = now to j.done }
         }
-        if (now - lastPersist > 8000) { persist(); lastPersist = now }
-        fire(); notifyNow()
+        fire(); notifyJob(j)
     }
 
     private fun finish(j: Job, fin: File) {
@@ -233,70 +253,99 @@ object Manager {
         persist()
     }
 
+    // ---- guardar en la carpeta elegida -------------------------------------
     private fun export(src: File, name: String): Pair<String, String> {
+        val mime = Util.mime(name)
+        val tree = Prefs.folderUri
+        if (tree.isNotEmpty()) {
+            try {
+                val cr = ctx.contentResolver
+                val parent = DocumentsContract.buildDocumentUriUsingTree(
+                    Uri.parse(tree), DocumentsContract.getTreeDocumentId(Uri.parse(tree)))
+                val doc = DocumentsContract.createDocument(cr, parent, mime, name)
+                if (doc != null) {
+                    cr.openOutputStream(doc)?.use { o -> FileInputStream(src).use { it.copyTo(o, 1 shl 20) } }
+                    return Pair(name, doc.toString())
+                }
+            } catch (_: Exception) { }
+        }
         if (Build.VERSION.SDK_INT >= 29) {
             val cr = ctx.contentResolver
             val cv = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, name)
-                put(MediaStore.Downloads.MIME_TYPE, Util.mime(name))
+                put(MediaStore.Downloads.MIME_TYPE, mime)
                 put(MediaStore.Downloads.IS_PENDING, 1)
             }
             val uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv)
                 ?: throw IllegalStateException("no se pudo crear en Descargas")
-            cr.openOutputStream(uri)?.use { out -> FileInputStream(src).use { it.copyTo(out, 1 shl 20) } }
-            cv.clear(); cv.put(MediaStore.Downloads.IS_PENDING, 0)
-            cr.update(uri, cv, null, null)
+            cr.openOutputStream(uri)?.use { o -> FileInputStream(src).use { it.copyTo(o, 1 shl 20) } }
+            cv.clear(); cv.put(MediaStore.Downloads.IS_PENDING, 0); cr.update(uri, cv, null, null)
             return Pair("Descargas/$name", uri.toString())
         }
         @Suppress("DEPRECATION")
-        val d = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        d.mkdirs()
+        val d = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).apply { mkdirs() }
         var f = File(d, name); var i = 1
         while (f.exists()) {
             val b = name.substringBeforeLast('.', name); val e = name.substringAfterLast('.', "")
             f = File(d, if (e.isEmpty()) "${b}_$i" else "${b}_$i.$e"); i++
         }
-        FileInputStream(src).use { ins -> FileOutputStream(f).use { ins.copyTo(it, 1 shl 20) } }
-        val u = FileProvider.getUriForFile(ctx, ctx.packageName + ".fp", f)
-        return Pair(f.absolutePath, u.toString())
+        FileInputStream(src).use { s -> FileOutputStream(f).use { s.copyTo(it, 1 shl 20) } }
+        return Pair(f.absolutePath, Uri.fromFile(f).toString())
     }
 
     fun fire() { main.post { onChange?.invoke() } }
 
-    fun notification(): android.app.Notification {
-        val act = all().filter { it.active }
-        val done = all().count { it.state == State.DONE }
-        val text = if (act.isEmpty()) "Sin descargas activas · $done listas"
-        else act.joinToString(" · ") { "${it.name.take(22)} ${it.pct / 10}%" }
-        val pi = android.app.PendingIntent.getActivity(
-            ctx, 0, android.content.Intent(ctx, MainActivity::class.java),
-            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
-        )
-        val b = NotificationCompat.Builder(ctx, CHANNEL)
-            .setSmallIcon(R.drawable.ic_stat)
-            .setContentTitle("Nodo DM · nodo " + Prefs.ip)
-            .setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            .setOngoing(act.isNotEmpty())
-            .setOnlyAlertOnce(true)
-            .setContentIntent(pi)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-        if (act.isNotEmpty()) {
-            val p = act.sumOf { it.pct } / act.size
-            b.setProgress(100, p / 10, false)
-        }
-        return b.build()
+    // ---- notificaciones ----------------------------------------------------
+    private fun pi(action: String, id: String): PendingIntent {
+        val i = Intent(ctx, DownloadService::class.java).setAction(action).putExtra("id", id)
+        return PendingIntent.getService(ctx, (action + id).hashCode(), i,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
 
-    fun notifyNow() {
+    fun notifyJob(j: Job) {
         if (!Prefs.notif) return
         val nm = ctx.getSystemService(NotificationManager::class.java)
-        try { nm.notify(NOTIF_ID, notification()) } catch (_: Exception) {}
+        val nid = j.id.hashCode()
+        if (j.state == State.DONE) {
+            nm.cancel(nid)
+            nm.notify(nid + 1, NotificationCompat.Builder(ctx, CHANNEL)
+                .setSmallIcon(R.drawable.ic_stat).setContentTitle("Descarga completa")
+                .setContentText(j.name).setAutoCancel(true).build())
+            return
+        }
+        if (!j.active) { nm.cancel(nid); return }
+        val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        nm.notify(nid, NotificationCompat.Builder(ctx, CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat).setContentTitle(j.name)
+            .setContentText("${j.pct / 10}% · ${Util.speed(j.speed)} · ETA ${Util.dur(j.eta)}")
+            .setProgress(100, j.pct / 10, j.total <= 0)
+            .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open)
+            .addAction(0, "Pausar", pi("PAUSE", j.id))
+            .addAction(0, "Cancelar", pi("CANCEL", j.id))
+            .build())
     }
 
+    fun summary(): android.app.Notification {
+        val act = all().filter { it.active }
+        val txt = if (act.isEmpty()) "${queuedCount()} en cola · ${all().count { it.state == State.DONE }} listas"
+        else "${act.size} descargando · ${Util.speed(totalSpeed())}"
+        val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        return NotificationCompat.Builder(ctx, CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat).setContentTitle("Nodo DM · " + Prefs.ip)
+            .setContentText(txt).setOngoing(act.isNotEmpty()).setOnlyAlertOnce(true)
+            .setContentIntent(open).setPriority(NotificationCompat.PRIORITY_LOW).build()
+    }
+
+    fun notifySummary() {
+        try { ctx.getSystemService(NotificationManager::class.java).notify(SUMMARY_ID, summary()) } catch (_: Exception) {}
+    }
+
+    // ---- persistencia ------------------------------------------------------
     fun persist() {
         val arr = JSONArray()
-        all().take(200).forEach { j ->
+        all().take(300).forEach { j ->
             arr.put(JSONObject().apply {
                 put("id", j.id); put("url", j.url); put("name", j.name)
                 put("total", j.total); put("state", j.state.name); put("error", j.error)
@@ -315,15 +364,14 @@ object Manager {
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
                 val j = Job(o.getString("url"), o.getString("name"))
-                val idField = Job::class.java.getDeclaredField("id"); idField.isAccessible = true
-                idField.set(j, o.getString("id"))
+                val f = Job::class.java.getDeclaredField("id"); f.isAccessible = true; f.set(j, o.getString("id"))
                 j.total = o.optLong("total"); j.error = o.optString("error")
                 j.etag = o.optString("etag"); j.ctype = o.optString("ctype"); j.ext = o.optString("ext")
                 j.ranges = o.optBoolean("ranges"); j.threads = o.optInt("threads", 4)
                 j.node = o.optString("node"); j.savedPath = o.optString("savedPath")
                 j.savedUri = o.optString("savedUri"); j.createdAt = o.optLong("at", System.currentTimeMillis())
                 j.state = runCatching { State.valueOf(o.getString("state")) }.getOrDefault(State.PAUSED)
-                if (j.state == State.PROBE || j.state == State.DOWNLOAD) j.state = State.PAUSED
+                if (j.active) j.state = State.PAUSED
                 j.done = bytesOf(j)
                 jobs[j.id] = j
             }

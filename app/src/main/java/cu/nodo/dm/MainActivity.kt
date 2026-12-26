@@ -1,6 +1,7 @@
 package cu.nodo.dm
 
 import android.Manifest
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -15,6 +16,7 @@ import android.text.TextWatcher
 import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -29,9 +31,26 @@ class MainActivity : AppCompatActivity() {
     private val h = Handler(Looper.getMainLooper())
     private var filter = 0
     private var query = ""
-    private val tick = object : Runnable {
-        override fun run() { refresh(); h.postDelayed(this, 1000) }
+    private var settingsBinding: DialogSettingsBinding? = null
+
+    private val pickFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            contentResolver.takePersistableUriPermission(uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            Prefs.folderUri = uri.toString()
+            settingsBinding?.tvFolder?.text = uri.lastPathSegment ?: uri.toString()
+            toast("Carpeta guardada")
+        }
     }
+    private val pickTxt = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val txt = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
+            val n = Manager.addMany(txt)
+            toast(if (n > 0) "$n enlaces añadidos" else "No había enlaces de toDus en ese archivo")
+        }
+    }
+
+    private val tick = object : Runnable { override fun run() { refresh(); h.postDelayed(this, 1000) } }
 
     override fun onCreate(s: Bundle?) {
         super.onCreate(s)
@@ -44,53 +63,83 @@ class MainActivity : AppCompatActivity() {
             onResume = { Manager.resume(it.id) },
             onDelete = { confirmDelete(it) },
             onDetail = { detail(it) },
-            onOpen = { open(it) }
-        )
+            onOpen = { open(it) })
         b.rv.layoutManager = LinearLayoutManager(this)
         b.rv.adapter = adapter
         Manager.onChange = { refresh() }
 
         b.btnAdd.setOnClickListener {
-            val err = Manager.add(b.etUrl.text.toString(), b.etName.text.toString())
-            if (err != null) toast(err)
-            else { b.etUrl.setText(""); b.etName.setText("") }
+            val raw = b.etUrl.text.toString()
+            val lines = raw.split('\n').filter { it.isNotBlank() }
+            if (lines.size > 1) {
+                val n = Manager.addMany(raw)
+                toast(if (n > 0) "$n enlaces añadidos" else "Ningún enlace válido")
+            } else {
+                val err = Manager.add(raw, b.etName.text.toString())
+                if (err != null) toast(err)
+            }
+            b.etUrl.setText(""); b.etName.setText("")
         }
         b.btnPaste.setOnClickListener {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             val t = cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString() ?: ""
             if (t.isEmpty()) toast("Portapapeles vacío") else b.etUrl.setText(t)
         }
+        b.btnImport.setOnClickListener { pickTxt.launch(arrayOf("text/plain", "text/*")) }
         b.btnSettings.setOnClickListener { settings() }
+        b.btnSort.setOnClickListener { Prefs.sort = (Prefs.sort + 1) % 4; refresh(); toast(sortName()) }
+        b.chipAll.setOnClickListener { filter = 0; refresh() }
+        b.chipActive.setOnClickListener { filter = 1; refresh() }
+        b.chipDone.setOnClickListener { filter = 2; refresh() }
+        b.btnPauseAll.setOnClickListener { Manager.pauseAll(); toast("Todo en pausa") }
+        b.btnResumeAll.setOnClickListener { Manager.resumeAll(); toast("Reanudado") }
+        b.btnClear.setOnClickListener { Manager.clearDone(); toast("Lista de completadas limpiada") }
         b.etSearch.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, a: Int, c: Int, d: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, c: Int, d: Int) { query = s?.toString() ?: ""; refresh() }
             override fun afterTextChanged(s: Editable?) {}
         })
-        b.chipAll.setOnClickListener { filter = 0; refresh() }
-        b.chipActive.setOnClickListener { filter = 1; refresh() }
-        b.chipDone.setOnClickListener { filter = 2; refresh() }
 
-        handleIntent(intent)
-        askPermissions()
-        refresh()
+        handleIntent(intent); askPermissions(); applyTheme(); refresh()
     }
 
     override fun onNewIntent(i: Intent?) { super.onNewIntent(i); handleIntent(i) }
-
     private fun handleIntent(i: Intent?) {
-        if (i?.action == Intent.ACTION_SEND && i.type == "text/plain") {
-            val t = i.getStringExtra(Intent.EXTRA_TEXT) ?: ""
-            b.etUrl.setText(t)
+        if (i?.action == Intent.ACTION_SEND && i.type == "text/plain")
+            b.etUrl.setText(i.getStringExtra(Intent.EXTRA_TEXT) ?: "")
+    }
+
+    private fun sortName() = arrayOf("Más recientes", "Más antiguas", "Nombre A–Z", "Tamaño")[Prefs.sort]
+
+    private fun applyTheme() {
+        val p = Theme.cur()
+        window.statusBarColor = p.bg; window.navigationBarColor = p.bg
+        b.root.setBackgroundColor(p.bg)
+        b.header.setBackgroundColor(p.surface)
+        b.tvTitle.setTextColor(p.text); b.tvNode.setTextColor(p.ok)
+        b.tvAddTitle.setTextColor(p.text)
+        b.adder.background = Theme.card(b.adder, p)
+        listOf(b.etUrl, b.etName, b.etSearch).forEach {
+            it.background = Theme.input(it, p); it.setTextColor(p.text); it.setHintTextColor(p.muted)
         }
+        listOf(b.tvActive, b.tvSpeed, b.tvDone).forEach { it.background = Theme.card(it, p, 10f); it.setTextColor(p.text) }
+        b.tvEmpty.setTextColor(p.muted)
+        b.btnAdd.setBackgroundColor(p.accent); b.btnAdd.setTextColor(0xFFFFFFFF.toInt())
+        Theme.tint(b.btnPaste, p.accent); Theme.tint(b.btnSettings, p.text); Theme.tint(b.btnImport, p.text)
+        listOf(b.chipAll, b.chipActive, b.chipDone).forEachIndexed { i, v ->
+            v.setTextColor(if (filter == i) p.accent else p.muted)
+            v.strokeColor = android.content.res.ColorStateList.valueOf(if (filter == i) p.accent else p.line)
+        }
+        Theme.tint(b.btnSort, p.text)
+        Theme.tint(b.btnPauseAll, p.warn); Theme.tint(b.btnResumeAll, p.ok); Theme.tint(b.btnClear, p.muted)
+        adapter.notifyDataSetChanged()
     }
 
     private fun askPermissions() {
         val need = ArrayList<String>()
-        if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             need.add(Manifest.permission.POST_NOTIFICATIONS)
-        if (Build.VERSION.SDK_INT <= 28 &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED)
+        if (Build.VERSION.SDK_INT <= 28 && ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED)
             need.add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         if (need.isNotEmpty()) ActivityCompat.requestPermissions(this, need.toTypedArray(), 7)
     }
@@ -100,9 +149,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun refresh() {
         var list = Manager.all()
-        if (filter == 1) list = list.filter { it.active }
+        if (filter == 1) list = list.filter { it.active || it.state == State.QUEUED }
         if (filter == 2) list = list.filter { it.state == State.DONE }
         if (query.isNotBlank()) list = list.filter { it.name.contains(query, true) || it.url.contains(query, true) }
+        list = when (Prefs.sort) {
+            1 -> list.sortedBy { it.createdAt }
+            2 -> list.sortedBy { it.name.lowercase() }
+            3 -> list.sortedByDescending { it.total }
+            else -> list
+        }
         adapter.items = list
         adapter.notifyDataSetChanged()
         b.tvEmpty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
@@ -110,18 +165,17 @@ class MainActivity : AppCompatActivity() {
         b.tvActive.text = "${Manager.activeCount()} activas"
         b.tvSpeed.text = Util.speed(Manager.totalSpeed())
         b.tvDone.text = "${Manager.all().count { it.state == State.DONE }} listas"
-        b.chipAll.alpha = if (filter == 0) 1f else 0.5f
-        b.chipActive.alpha = if (filter == 1) 1f else 0.5f
-        b.chipDone.alpha = if (filter == 2) 1f else 0.5f
+        val p = Theme.cur()
+        listOf(b.chipAll, b.chipActive, b.chipDone).forEachIndexed { i, v ->
+            v.setTextColor(if (filter == i) p.accent else p.muted)
+            v.strokeColor = android.content.res.ColorStateList.valueOf(if (filter == i) p.accent else p.line)
+        }
     }
 
     private fun confirmDelete(j: Job) {
-        MaterialAlertDialogBuilder(this)
-            .setTitle("Borrar")
-            .setMessage("Se borra de la lista y los parciales. Lo ya guardado en Descargas no se toca.")
+        MaterialAlertDialogBuilder(this).setTitle("Borrar").setMessage(j.name)
             .setNegativeButton("Cancelar", null)
-            .setPositiveButton("Borrar") { _, _ -> Manager.delete(j.id) }
-            .show()
+            .setPositiveButton("Borrar") { _, _ -> Manager.delete(j.id) }.show()
     }
 
     private fun detail(j: Job) {
@@ -130,63 +184,61 @@ class MainActivity : AppCompatActivity() {
             appendLine("Progreso: ${j.pct / 10}%")
             appendLine("Tamaño: ${Util.size(j.done)} / ${Util.size(j.total)}")
             appendLine("Velocidad: ${Util.speed(j.speed)}")
-            appendLine("Nodo: ${j.node}")
-            appendLine("Conexiones: ${j.threads}")
-            appendLine("Tipo: ${j.ctype}")
+            appendLine("Nodo: ${j.node} · ${j.threads} conexiones")
+            appendLine("Reintentos: ${j.attempts}/${Prefs.retries}")
             if (j.savedPath.isNotEmpty()) appendLine("Guardado: ${j.savedPath}")
             if (j.error.isNotEmpty()) appendLine("Error: ${j.error}")
-            appendLine()
-            appendLine(j.url)
+            appendLine(); appendLine(j.url)
         }
-        MaterialAlertDialogBuilder(this)
-            .setTitle(j.name)
-            .setMessage(msg)
+        MaterialAlertDialogBuilder(this).setTitle(j.name).setMessage(msg)
             .setPositiveButton("Cerrar", null)
             .setNeutralButton("Copiar enlace") { _, _ ->
-                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(android.content.ClipData.newPlainText("url", j.url))
-                toast("Enlace copiado")
-            }
-            .show()
+                (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+                    .setPrimaryClip(ClipData.newPlainText("url", j.url)); toast("Enlace copiado")
+            }.show()
     }
 
     private fun open(j: Job) {
         if (j.savedUri.isEmpty()) { toast("Aún no está guardado"); return }
         try {
-            val i = Intent(Intent.ACTION_VIEW).apply {
+            startActivity(Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(Uri.parse(j.savedUri), Util.mime(j.name))
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            startActivity(i)
+            })
         } catch (e: Exception) { toast("No hay app para abrir ese archivo") }
     }
 
     private fun settings() {
         val v = DialogSettingsBinding.inflate(layoutInflater)
+        settingsBinding = v
+        v.spTheme.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, Theme.ALL.map { it.name })
+        v.spTheme.setSelection(Prefs.theme.coerceIn(0, Theme.ALL.size - 1))
+        v.tvFolder.text = if (Prefs.folderUri.isEmpty()) "Descargas (por defecto)" else Uri.parse(Prefs.folderUri).lastPathSegment ?: "Carpeta elegida"
+        v.btnFolder.setOnClickListener { pickFolder.launch(null) }
+        v.btnFolderReset.setOnClickListener { Prefs.folderUri = ""; v.tvFolder.text = "Descargas (por defecto)" }
         v.etIp.setText(Prefs.ip)
         v.etCap.setText(Prefs.capKb.toString())
-        val opts = (1..16).map { "$it" }
-        v.spThreads.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, opts)
+        v.spThreads.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, (1..16).map { "$it" })
         v.spThreads.setSelection(Prefs.threads - 1)
-        v.swMd5.isChecked = Prefs.md5
-        v.swNotif.isChecked = Prefs.notif
-        v.swInsecure.isChecked = Prefs.insecure
-        MaterialAlertDialogBuilder(this)
-            .setTitle("Ajustes del motor")
-            .setView(v.root)
+        v.spActive.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, (1..6).map { "$it" })
+        v.spActive.setSelection(Prefs.maxActive - 1)
+        v.spRetry.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, (0..10).map { "$it" })
+        v.spRetry.setSelection(Prefs.retries)
+        v.swMd5.isChecked = Prefs.md5; v.swNotif.isChecked = Prefs.notif; v.swInsecure.isChecked = Prefs.insecure
+        MaterialAlertDialogBuilder(this).setTitle("Ajustes").setView(v.root)
             .setNegativeButton("Cancelar", null)
             .setPositiveButton("Guardar") { _, _ ->
+                Prefs.theme = v.spTheme.selectedItemPosition
                 val ip = v.etIp.text.toString().trim()
                 if (ip.matches(Regex("\\d{1,3}(\\.\\d{1,3}){3}"))) Prefs.ip = ip else toast("IP no válida")
                 Prefs.threads = v.spThreads.selectedItemPosition + 1
+                Prefs.maxActive = v.spActive.selectedItemPosition + 1
+                Prefs.retries = v.spRetry.selectedItemPosition
                 Prefs.capKb = v.etCap.text.toString().toIntOrNull() ?: 0
-                Prefs.md5 = v.swMd5.isChecked
-                Prefs.notif = v.swNotif.isChecked
-                Prefs.insecure = v.swInsecure.isChecked
-                refresh()
-                toast("Guardado")
-            }
-            .show()
+                Prefs.md5 = v.swMd5.isChecked; Prefs.notif = v.swNotif.isChecked; Prefs.insecure = v.swInsecure.isChecked
+                settingsBinding = null
+                applyTheme(); refresh(); toast("Guardado")
+            }.show()
     }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()

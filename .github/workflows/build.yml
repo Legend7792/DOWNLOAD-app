@@ -1,11 +1,12 @@
-name: Compilar APK
+name: Compilador APK
+
 on:
   workflow_dispatch:
   push:
-    branches: [ main ]
+    branches: [ main, principal, master ]
 
 jobs:
-  build:
+  construir:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -15,9 +16,26 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - uses: android-actions/setup-android@v3
+      - name: Ver el SDK que ya trae el runner
+        run: |
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          echo "SDK = $SDK"
+          ls "$SDK" || true
+          ls "$SDK/build-tools" || true
+          ls "$SDK/platforms" || true
 
-      - uses: gradle/actions/setup-gradle@v3
+      - name: Licencias y plataforma (no falla el build si algo falta)
+        run: |
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SM=$(ls "$SDK"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | sort -V | tail -1)
+          if [ -n "$SM" ]; then
+            yes | "$SM" --sdk_root="$SDK" --licenses >/dev/null 2>&1 || true
+            "$SM" --sdk_root="$SDK" "platforms;android-34" "build-tools;34.0.0" >/dev/null 2>&1 || true
+          else
+            echo "No hay sdkmanager; se usa lo que ya este instalado"
+          fi
+
+      - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
 
@@ -26,16 +44,18 @@ jobs:
 
       - name: Firmar APK
         run: |
-          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          BT=$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)
+          echo "Build tools: $BT"
           keytool -genkeypair -v -keystore nodo.jks -alias nodo \
             -keyalg RSA -keysize 2048 -validity 10000 \
             -storepass nodo123 -keypass nodo123 \
             -dname "CN=Nodo DM, O=Nodo, C=CU"
-          $BT/zipalign -f -p 4 \
+          "$BT/zipalign" -f -p 4 \
             app/build/outputs/apk/release/app-release-unsigned.apk aligned.apk
-          $BT/apksigner sign --ks nodo.jks --ks-pass pass:nodo123 \
+          "$BT/apksigner" sign --ks nodo.jks --ks-pass pass:nodo123 \
             --key-pass pass:nodo123 --out NodoDM.apk aligned.apk
-          $BT/apksigner verify --print-certs NodoDM.apk
+          "$BT/apksigner" verify --print-certs NodoDM.apk
 
       - uses: actions/upload-artifact@v4
         with:
