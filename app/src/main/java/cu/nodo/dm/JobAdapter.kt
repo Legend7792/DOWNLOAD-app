@@ -84,7 +84,7 @@ class JobAdapter(
         b.btnC.setOnClickListener { v ->
             android.widget.PopupMenu(v.context, v).apply {
                 menu.add("Detalle y compartir").setOnMenuItemClickListener { onDetail(j); true }
-                if (j.state == State.QUEUED) menu.add("Poner primero").setOnMenuItemClickListener { Manager.first(j.id); true }
+                if (j.state != State.DONE && !j.active) menu.add("Poner primero").setOnMenuItemClickListener { Manager.first(j.id); true }
                 menu.add("Borrar").setOnMenuItemClickListener { onDelete(j); true }
                 show()
             }

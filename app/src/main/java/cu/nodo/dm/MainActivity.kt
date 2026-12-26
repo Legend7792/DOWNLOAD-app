@@ -98,6 +98,17 @@ class MainActivity : AppCompatActivity() {
         b.btnImport.setOnClickListener { pickTxt.launch(arrayOf("*/*")) }
         b.btnSettings.setOnClickListener { v ->
             android.widget.PopupMenu(this, v).apply {
+                menu.add("Seleccionar todo").setOnMenuItemClickListener {
+                    adapter.selected.addAll(adapter.items.map { it.id }); paintSelection(); true
+                }
+                if (adapter.selected.isNotEmpty()) menu.add("Poner selección primero").setOnMenuItemClickListener {
+                    Manager.all().filter { it.id in adapter.selected && it.state != State.DONE }
+                        .sortedByDescending { it.createdAt }.forEach { Manager.first(it.id) }
+                    Prefs.sort = 1; clearSelection(); true
+                }
+                menu.add("Ordenar cola por capítulos").setOnMenuItemClickListener {
+                    Manager.orderByName(); Prefs.sort = 1; refresh(); toast("Se descargará en ese orden"); true
+                }
                 menu.add("Ajustes").setOnMenuItemClickListener { settings(); true }
                 menu.add("Exportar lista").setOnMenuItemClickListener { exportDoc.launch("nodo-lista.txt"); true }
                 show()
@@ -151,6 +162,22 @@ class MainActivity : AppCompatActivity() {
                 toast(Manager.importText(text))
             } catch (e: Exception) { toast("No pude leer el archivo") }
             i?.data = null
+        }
+        @Suppress("DEPRECATION")
+        val shared: List<Uri> = if (i == null) emptyList() else when (i.action) {
+            Intent.ACTION_SEND -> listOfNotNull(i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
+            Intent.ACTION_SEND_MULTIPLE -> i.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()
+            else -> emptyList()
+        }
+        if (shared.isNotEmpty()) {
+            try {
+                val all = shared.joinToString("\n") { u ->
+                    contentResolver.openInputStream(u)?.bufferedReader()?.use { it.readText() } ?: ""
+                }
+                toast(Manager.importText(all))
+            } catch (e: Exception) { toast("No pude leer los archivos") }
+            i?.removeExtra(Intent.EXTRA_STREAM)
+            return
         }
         if (i?.action == Intent.ACTION_SEND && i.type == "text/plain")
             {

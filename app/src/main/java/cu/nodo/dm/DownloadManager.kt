@@ -265,6 +265,14 @@ object Manager {
         } catch (_: Exception) { false }
     }
 
+    /** La cola se descarga por nombre: capítulo 2 antes que el 10. */
+    fun orderByName() {
+        val pending = jobs.values.filter { it.state != State.DONE && !it.active }.sortedBy { Util.natural(it.name) }
+        val base = System.currentTimeMillis() - pending.size
+        pending.forEachIndexed { i, j -> j.createdAt = base + i }
+        persist(); fire()
+    }
+
     private fun wipe(j: Job) {
         partOf(j).delete(); finalOf(j).delete()
         for (i in 0 until 16) segOf(j, i).delete()

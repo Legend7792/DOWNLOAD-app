@@ -41,6 +41,17 @@
                 <data android:mimeType="text/plain"/>
             </intent-filter>
             <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <action android:name="android.intent.action.SEND_MULTIPLE"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="text/plain"/>
+                <data android:mimeType="text/x-sh"/>
+                <data android:mimeType="text/x-shellscript"/>
+                <data android:mimeType="application/x-sh"/>
+                <data android:mimeType="application/x-shellscript"/>
+                <data android:mimeType="application/octet-stream"/>
+            </intent-filter>
+            <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <data android:scheme="content"/>
