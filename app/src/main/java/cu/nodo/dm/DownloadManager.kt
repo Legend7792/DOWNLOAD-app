@@ -145,7 +145,7 @@ object Manager {
             } else {
                 val cv = ContentValues().apply { put(MediaStore.MediaColumns.DISPLAY_NAME, name) }
                 if (cr.update(uri, cv, null, null) < 1) return
-                j.savedPath = "Descargas/$name"
+                j.savedPath = j.savedPath.substringBeforeLast('/', "Descargas") + "/$name"
             }
             j.name = name
         } catch (_: Exception) { }
@@ -177,6 +177,13 @@ object Manager {
 
     private fun maybeRetry(j: Job) {
         if (j.cancel.get() || j.pause.get()) return
+        val net = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        if (net.activeNetwork == null) {
+            j.state = State.QUEUED; j.error = "Esperando conexión"
+            j.notBefore = System.currentTimeMillis() + 4800
+            main.postDelayed({ pump() }, 5000)
+            return
+        }
         if (j.attempts >= Prefs.retries) return
         j.attempts++
         val wait = 3000L * j.attempts
@@ -254,7 +261,10 @@ object Manager {
                 }
             }
             FileOutputStream(fin).use { out ->
-                for (i in 0 until n) FileInputStream(segOf(j, i)).use { it.copyTo(out, 1 shl 20) }
+                for (i in 0 until n) {
+                    FileInputStream(segOf(j, i)).use { it.copyTo(out, 1 shl 20) }
+                    segOf(j, i).delete()
+                }
             }
             for (i in 0 until n) segOf(j, i).delete()
         } else {
@@ -326,12 +336,13 @@ object Manager {
                 put(MediaStore.Downloads.DISPLAY_NAME, name)
                 put(MediaStore.Downloads.MIME_TYPE, mime)
                 put(MediaStore.Downloads.IS_PENDING, 1)
+                Util.serie(name)?.let { put(MediaStore.Downloads.RELATIVE_PATH, "Download/$it") }
             }
             val uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv)
                 ?: throw IllegalStateException("no se pudo crear en Descargas")
             cr.openOutputStream(uri)?.use { o -> FileInputStream(src).use { it.copyTo(o, 1 shl 20) } }
             cv.clear(); cv.put(MediaStore.Downloads.IS_PENDING, 0); cr.update(uri, cv, null, null)
-            return Pair("Descargas/$name", uri.toString())
+            return Pair("Descargas/" + (Util.serie(name)?.let { "$it/" } ?: "") + name, uri.toString())
         }
         @Suppress("DEPRECATION")
         val d = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).apply { mkdirs() }

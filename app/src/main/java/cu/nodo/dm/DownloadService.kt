@@ -10,7 +10,18 @@ import android.os.IBinder
 class DownloadService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
-    override fun onCreate() { super.onCreate(); Prefs.init(this); Manager.init(this) }
+    private var cpu: android.os.PowerManager.WakeLock? = null
+
+    override fun onCreate() {
+        super.onCreate(); Prefs.init(this); Manager.init(this)
+        cpu = (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager)
+            .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "nodo:descarga").apply { acquire() }
+    }
+
+    override fun onDestroy() {
+        cpu?.let { if (it.isHeld) it.release() }
+        super.onDestroy()
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {

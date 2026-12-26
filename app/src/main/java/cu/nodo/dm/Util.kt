@@ -60,6 +60,19 @@ object Util {
         return map
     }
 
+    private val SERIE = Regex(
+        "^(.+?)[\\s._-]+(?:(?:[ST]\\d{1,2}[\\s._-]*E|Episodio|Cap[ií]tulo|Cap|Ep|E)[\\s._-]*\\d{1,4}|\\d{2,3})(?:\\s*[\\[(].*)?\\.\\w{2,5}$",
+        RegexOption.IGNORE_CASE
+    )
+
+    /** Nombre de la serie si el archivo parece un capítulo; si no, null. */
+    fun serie(name: String): String? =
+        SERIE.find(name)?.groupValues?.get(1)?.trim(' ', '.', '-', '_')?.ifEmpty { null }
+
+    /** Clave para ordenar "2" antes que "10". */
+    fun natural(s: String): String =
+        Regex("\\d+").replace(s.lowercase()) { it.value.padStart(12, '0') }
+
     fun sanitize(n: String, max: Int = 150): String {
         var s = n.replace(Regex("[\\u0000-\\u001f\\u007f/\\\\:*?\"<>|]"), "-")
             .replace(Regex("\\s+"), " ").trim(' ', '.')

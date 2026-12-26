@@ -107,6 +107,7 @@ class MainActivity : AppCompatActivity() {
             override fun afterTextChanged(s: Editable?) {}
         })
 
+        if (Manager.queuedCount() > 0) DownloadService.start(this)
         handleIntent(intent); askPermissions(); applyTheme(); refresh()
     }
 
@@ -119,7 +120,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun sortName() = arrayOf("Más recientes", "Más antiguas", "Nombre A–Z", "Tamaño")[Prefs.sort]
+    private fun sortName() = arrayOf("Más recientes", "Más antiguas", "Serie y capítulo", "Tamaño")[Prefs.sort]
 
     private fun applyTheme() {
         val p = Theme.cur()
@@ -166,7 +167,7 @@ class MainActivity : AppCompatActivity() {
         if (query.isNotBlank()) list = list.filter { it.name.contains(query, true) || it.url.contains(query, true) }
         list = when (Prefs.sort) {
             1 -> list.sortedBy { it.createdAt }
-            2 -> list.sortedBy { it.name.lowercase() }
+            2 -> list.sortedBy { Util.natural(it.name) }
             3 -> list.sortedByDescending { it.total }
             else -> list
         }
@@ -204,10 +205,22 @@ class MainActivity : AppCompatActivity() {
         }
         MaterialAlertDialogBuilder(this).setTitle(j.name).setMessage(msg)
             .setPositiveButton("Cerrar", null)
+            .setNegativeButton("Compartir") { _, _ -> share(j) }
             .setNeutralButton("Copiar enlace") { _, _ ->
                 (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
                     .setPrimaryClip(ClipData.newPlainText("url", j.url)); toast("Enlace copiado")
             }.show()
+    }
+
+    private fun share(j: Job) {
+        if (j.savedUri.isEmpty()) { toast("Aún no está guardado"); return }
+        try {
+            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                type = Util.mime(j.name)
+                putExtra(Intent.EXTRA_STREAM, Uri.parse(j.savedUri))
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }, "Compartir"))
+        } catch (e: Exception) { toast("No se pudo compartir") }
     }
 
     private fun open(j: Job) {
