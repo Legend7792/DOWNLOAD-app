@@ -186,6 +186,7 @@ object Manager {
                 if (!jobs.containsKey(j.id)) wipe(j)
                 persist(); fire(); notifyJob(j)
                 main.post { pump() }
+                notifyQueueDone()
                 if (activeCount() == 0 && queuedCount() == 0) DownloadService.stop(ctx)
             }
         }
@@ -218,6 +219,16 @@ object Manager {
     }
 
     fun stopIfIdle() { if (activeCount() == 0 && queuedCount() == 0) DownloadService.stop(ctx) }
+
+    /** Sustituye un enlace caducado conservando lo ya descargado. */
+    fun changeUrl(id: String, raw: String): String {
+        val j = jobs[id] ?: return "Esa descarga ya no está"
+        val url = Util.extract(raw)
+        if (url.isEmpty()) return "No reconozco un enlace de toDus"
+        if (j.active || j.busy) return "Páusala primero"
+        j.url = url; persist(); resume(id)
+        return "Enlace cambiado"
+    }
 
     fun exportText(): String = all().joinToString("\n") {
         it.url + "\nren '" + Util.hashOf(it.url) + "' '" + it.name.replace("'", "'\\''") + "'"
@@ -285,6 +296,9 @@ object Manager {
         val p = Net.probe(j.url, ip, ins)
         if (p.code >= 400) { j.state = State.ERROR; j.error = "HTTP ${p.code} (enlace caducado o nodo mal)"; maybeRetry(j); return }
         j.offlineSince = 0
+        if (j.total > 0 && p.total != j.total && bytesOf(j) > 0) {
+            j.state = State.ERROR; j.error = "Ese enlace es de otro archivo (tamaño distinto)"; return
+        }
         j.total = p.total; j.ctype = p.ctype; j.etag = p.etag; j.ranges = p.ranges
         j.ext = Util.extFor(p.ctype)
         if (j.name.isBlank() || j.name == "archivo") {
@@ -401,6 +415,7 @@ object Manager {
         val out = export(fin, j.name)
         j.savedPath = out.first; j.savedUri = out.second
         j.state = State.DONE
+        finished.incrementAndGet()
         if (!jobs.containsKey(j.id)) deleteSaved(out.second)
         else Prefs.remember(Util.hashOf(j.url), out.second)
         fin.delete(); partOf(j).delete()
@@ -419,10 +434,16 @@ object Manager {
                     Uri.parse(tree), DocumentsContract.getTreeDocumentId(Uri.parse(tree)))
                 val doc = DocumentsContract.createDocument(cr, parent, mime, name)
                 if (doc != null) {
-                    cr.openOutputStream(doc)?.use { o -> FileInputStream(src).use { it.copyTo(o, 1 shl 20) } }
-                    return Pair(name, doc.toString())
+                    try {
+                        cr.openOutputStream(doc)!!.use { o -> FileInputStream(src).use { it.copyTo(o, 1 shl 20) } }
+                        return Pair(name, doc.toString())
+                    } catch (e: Exception) {
+                        runCatching { DocumentsContract.deleteDocument(cr, doc) }
+                        throw e
+                    }
                 }
             } catch (_: Exception) { }
+            main.post { android.widget.Toast.makeText(ctx, "No pude usar tu carpeta: guardo en Descargas", android.widget.Toast.LENGTH_LONG).show() }
         }
         if (Build.VERSION.SDK_INT >= 29) {
             val cr = ctx.contentResolver
@@ -434,8 +455,13 @@ object Manager {
             }
             val uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv)
                 ?: throw IllegalStateException("no se pudo crear en Descargas")
-            cr.openOutputStream(uri)?.use { o -> FileInputStream(src).use { it.copyTo(o, 1 shl 20) } }
-            cv.clear(); cv.put(MediaStore.Downloads.IS_PENDING, 0); cr.update(uri, cv, null, null)
+            try {
+                cr.openOutputStream(uri)!!.use { o -> FileInputStream(src).use { it.copyTo(o, 1 shl 20) } }
+                cv.clear(); cv.put(MediaStore.Downloads.IS_PENDING, 0); cr.update(uri, cv, null, null)
+            } catch (e: Exception) {
+                runCatching { cr.delete(uri, null, null) }
+                throw e
+            }
             return Pair("Descargas/" + (Util.serie(name)?.let { "$it/" } ?: "") + name, uri.toString())
         }
         @Suppress("DEPRECATION")
@@ -456,6 +482,17 @@ object Manager {
         val i = Intent(ctx, DownloadService::class.java).setAction(action).putExtra("id", id)
         return PendingIntent.getService(ctx, (action + id).hashCode(), i,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    }
+
+    private val finished = java.util.concurrent.atomic.AtomicInteger()
+
+    private fun notifyQueueDone() {
+        if (activeCount() > 0 || queuedCount() > 0) return
+        val n = finished.getAndSet(0)
+        if (n < 2 || !Prefs.notif) return
+        ctx.getSystemService(NotificationManager::class.java).notify(7777, NotificationCompat.Builder(ctx, CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat).setContentTitle("Cola terminada")
+            .setContentText("$n archivos descargados").setAutoCancel(true).build())
     }
 
     fun notifyJob(j: Job) {

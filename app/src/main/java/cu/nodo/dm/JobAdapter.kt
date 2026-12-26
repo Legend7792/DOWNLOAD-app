@@ -19,6 +19,7 @@ class JobAdapter(
     var headers: Map<String, String> = emptyMap()
     val selected = HashSet<String>()
     var onSelect: () -> Unit = {}
+    var onNewLink: (Job) -> Unit = {}
 
     private fun toggle(id: String) { if (!selected.remove(id)) selected.add(id); onSelect() }
     inner class VH(val b: ItemJobBinding) : RecyclerView.ViewHolder(b.root)
@@ -85,6 +86,7 @@ class JobAdapter(
             android.widget.PopupMenu(v.context, v).apply {
                 menu.add("Detalle y compartir").setOnMenuItemClickListener { onDetail(j); true }
                 if (j.state != State.DONE && !j.active) menu.add("Poner primero").setOnMenuItemClickListener { Manager.first(j.id); true }
+                if (j.state != State.DONE && !j.active) menu.add("Cambiar enlace").setOnMenuItemClickListener { onNewLink(j); true }
                 menu.add("Borrar").setOnMenuItemClickListener { onDelete(j); true }
                 show()
             }

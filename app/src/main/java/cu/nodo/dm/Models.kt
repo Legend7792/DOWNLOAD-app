@@ -5,7 +5,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 enum class State { QUEUED, PROBE, DOWNLOAD, PAUSED, DONE, ERROR, CANCELLED }
 
-class Job(val url: String, var name: String) {
+class Job(var url: String, var name: String) {
     val id: String = UUID.randomUUID().toString().substring(0, 8)
     var total: Long = 0
     var done: Long = 0

@@ -109,12 +109,31 @@ class MainActivity : AppCompatActivity() {
                 menu.add("Ordenar cola por capítulos").setOnMenuItemClickListener {
                     Manager.orderByName(); Prefs.sort = 1; refresh(); toast("Se descargará en ese orden"); true
                 }
+                menu.add("Abrir Descargas").setOnMenuItemClickListener {
+                    try { startActivity(Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS)) }
+                    catch (e: Exception) { toast("No pude abrir Descargas") }
+                    true
+                }
                 menu.add("Ajustes").setOnMenuItemClickListener { settings(); true }
                 menu.add("Exportar lista").setOnMenuItemClickListener { exportDoc.launch("nodo-lista.txt"); true }
                 show()
             }
         }
         adapter.onSelect = { paintSelection() }
+        adapter.onNewLink = { j ->
+            val input = android.widget.EditText(this).apply { hint = "Pega el enlace nuevo" }
+            dlg().setTitle("Cambiar enlace").setView(input)
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Cambiar") { _, _ -> toast(Manager.changeUrl(j.id, input.text.toString())) }
+                .show()
+        }
+        // Atrás cancela primero la selección
+        onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (adapter.selected.isNotEmpty()) clearSelection()
+                else { isEnabled = false; onBackPressedDispatcher.onBackPressed(); isEnabled = true }
+            }
+        })
         b.btnSort.setOnClickListener { Prefs.sort = (Prefs.sort + 1) % 4; refresh(); toast(sortName()) }
         b.chipAll.setOnClickListener { filter = 0; refresh() }
         b.chipActive.setOnClickListener { filter = 1; refresh() }

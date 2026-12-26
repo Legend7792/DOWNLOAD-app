@@ -19,6 +19,7 @@ class DownloadService : Service() {
     }
 
     override fun onDestroy() {
+        running = false; ready = false
         cpu?.let { if (it.isHeld) it.release() }
         super.onDestroy()
     }
@@ -32,12 +33,14 @@ class DownloadService : Service() {
         if (Build.VERSION.SDK_INT >= 29) startForeground(Manager.SUMMARY_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         else startForeground(Manager.SUMMARY_ID, n)
         running = true
+        ready = true
         Manager.stopIfIdle()
         return START_STICKY
     }
 
     companion object {
         private var running = false
+        private var ready = false
         fun start(c: Context) {
             if (running) return
             running = true
@@ -45,8 +48,8 @@ class DownloadService : Service() {
             if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i) else c.startService(i)
         }
         fun stop(c: Context) {
-            if (!running) return
-            running = false
+            if (!running || !ready) return
+            running = false; ready = false
             c.stopService(Intent(c, DownloadService::class.java))
         }
     }
