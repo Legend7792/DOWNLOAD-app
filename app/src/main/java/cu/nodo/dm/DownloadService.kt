@@ -1,0 +1,37 @@
+package cu.nodo.dm
+
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+
+class DownloadService : Service() {
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val n = Manager.notification()
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(Manager.NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            startForeground(Manager.NOTIF_ID, n)
+        }
+        return START_STICKY
+    }
+
+    companion object {
+        private var running = false
+        fun start(c: Context) {
+            if (running) return
+            running = true
+            val i = Intent(c, DownloadService::class.java)
+            if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i) else c.startService(i)
+        }
+        fun stop(c: Context) {
+            if (!running) return
+            running = false
+            c.stopService(Intent(c, DownloadService::class.java))
+        }
+    }
+}
