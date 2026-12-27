@@ -266,7 +266,7 @@ class MainActivity : AppCompatActivity() {
         if (query.isNotBlank()) list = list.filter { it.name.contains(query, true) || it.url.contains(query, true) }
         list = when (Prefs.sort) {
             1 -> list.sortedBy { it.createdAt }
-            2 -> list.sortedBy { Util.natural(it.name) }
+            2 -> Util.chapterOrder(list.sortedBy { it.createdAt }) { it.name }
             3 -> list.sortedByDescending { it.total }
             else -> list
         }

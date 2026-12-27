@@ -45,7 +45,8 @@ class DownloadService : Service() {
             if (running) return
             running = true
             val i = Intent(c, DownloadService::class.java)
-            if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i) else c.startService(i)
+            try { if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i) else c.startService(i) }
+            catch (e: Exception) { running = false } // Android no deja arrancarlo en segundo plano
         }
         fun stop(c: Context) {
             if (!running || !ready) return

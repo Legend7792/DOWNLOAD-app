@@ -59,7 +59,25 @@ object Manager {
             c.getSystemService(NotificationManager::class.java).createNotificationChannel(
                 NotificationChannel(CHANNEL, "Descargas", NotificationManager.IMPORTANCE_LOW))
         }
-        load(); pump()
+        load(); revive()
+        runCatching {
+            c.applicationContext.getSystemService(android.net.ConnectivityManager::class.java)
+                .registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: android.net.Network) { main.post { revive() } }
+                })
+        }
+    }
+
+    /** Vuelve a la cola lo que falló por la red. Lo pausado por ti no se toca. */
+    fun revive() {
+        jobs.values.forEach { j ->
+            if (j.state == State.ERROR && !j.busy && Util.transient(j.error)) {
+                j.state = State.QUEUED; j.attempts = 0; j.offlineSince = 0
+            }
+            if (j.state == State.QUEUED) j.notBefore = 0
+        }
+        if (queuedCount() > 0) runCatching { DownloadService.start(ctx) }
+        pump(); fire()
     }
 
     fun all(): List<Job> = jobs.values.sortedByDescending { it.createdAt }
@@ -115,7 +133,8 @@ object Manager {
         var skipped = 0
         val known = Prefs.saved()
         val base = System.currentTimeMillis()
-        text.split('\n', '\r').forEach { line ->
+        val links = text.split('\n', '\r').filter { Util.extract(it).isNotEmpty() }
+        Util.chapterOrder(links) { val h = Util.hashOf(Util.extract(it)); shNames[h] ?: h }.forEach { line ->
             val url = Util.extract(line)
             if (url.isNotEmpty() && jobs.values.none { it.url == url } && exists(known[Util.hashOf(url)])) skipped++
             else if (url.isNotEmpty() && add(line, shNames[Util.hashOf(url)] ?: "", false, base + added) == null) added++
@@ -128,6 +147,8 @@ object Manager {
                 if (j.name.startsWith(Util.sanitize(n))) named++
             }
         }
+        if (added > 0 || named > 0) Prefs.sort = 2
+        if (added == 0 && named > 0) orderByName()
         if (added > 0) { DownloadService.start(ctx); pump() }
         persist(); fire()
         if (skipped > 0) return "$added añadidos · $skipped omitidos (ya descargados)"
@@ -194,21 +215,23 @@ object Manager {
 
     private fun maybeRetry(j: Job) {
         if (j.cancel.get() || j.pause.get()) return
-        val net = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
-        val redCaida = Regex("^(SocketTimeout|Connect|UnknownHost|NoRouteToHost|Socket)Exception").containsMatchIn(j.error)
-        if (net.activeNetwork == null || redCaida) {
-            if (j.offlineSince == 0L) j.offlineSince = System.currentTimeMillis()
-            if (System.currentTimeMillis() - j.offlineSince > 600_000) {
-                j.state = State.PAUSED; j.error = "Sin conexión: toca Reanudar"; return
+        val done = bytesOf(j)
+        if (Util.transient(j.error)) {
+            val time = System.currentTimeMillis()
+            if (j.offlineSince == 0L || done > j.progressMark) { j.offlineSince = time; j.attempts = 0 }
+            j.progressMark = done
+            if (time - j.offlineSince > 1_800_000) {
+                j.state = State.ERROR; j.error = "Sin conexión: seguirá al volver la red"; return
             }
-            j.state = State.QUEUED; j.error = "Esperando conexión"
-            j.notBefore = System.currentTimeMillis() + 4800
-            main.postDelayed({ pump() }, 5000)
+            j.attempts++
+            val pause = minOf(60_000L, 5000L * j.attempts)
+            j.state = State.QUEUED; j.error = "Esperando conexión (intento ${j.attempts})"
+            j.notBefore = time + pause - 200
+            main.postDelayed({ pump() }, pause)
             return
         }
-        val now = bytesOf(j)
-        if (now > j.progressMark) j.attempts = 0
-        j.progressMark = now
+        if (done > j.progressMark) j.attempts = 0
+        j.progressMark = done
         if (j.attempts >= Prefs.retries) return
         j.attempts++
         val wait = 3000L * j.attempts
@@ -278,7 +301,7 @@ object Manager {
 
     /** La cola se descarga por nombre: capítulo 2 antes que el 10. */
     fun orderByName() {
-        val pending = jobs.values.filter { it.state != State.DONE && !it.active }.sortedBy { Util.natural(it.name) }
+        val pending = jobs.values.filter { it.state != State.DONE && !it.active }.sortedBy { it.createdAt }.let { l -> Util.chapterOrder(l) { it.name } }
         val base = System.currentTimeMillis() - pending.size
         pending.forEachIndexed { i, j -> j.createdAt = base + i }
         persist(); fire()
@@ -295,7 +318,6 @@ object Manager {
         j.node = ip
         val p = Net.probe(j.url, ip, ins)
         if (p.code >= 400) { j.state = State.ERROR; j.error = "HTTP ${p.code} (enlace caducado o nodo mal)"; maybeRetry(j); return }
-        j.offlineSince = 0
         if (j.total > 0 && p.total != j.total && bytesOf(j) > 0) {
             j.state = State.ERROR; j.error = "Ese enlace es de otro archivo (tamaño distinto)"; return
         }

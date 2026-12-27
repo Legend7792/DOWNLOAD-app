@@ -60,20 +60,47 @@ object Util {
         return map
     }
 
-    private val SERIE = Regex(
-        "^(.+?)[\\s._-]+(?:(?:[ST]\\d{1,2}[\\s._-]*E|Episodio|Cap[ií]tulo|Cap|Ep|E)[\\s._-]*\\d{1,4}|\\d{2,3})(?:\\s*[\\[(].*)?\\.\\w{2,5}$",
+    class Chapter(val title: String, val key: String, val season: Int, val episode: Int?)
+
+    private val LEAD = Regex("^(\\d{1,3})[\\s._-]+(?=\\D)")
+    private val MARK = Regex(
+        "[\\s._-]+(?:(?:[ST](\\d{1,2})[\\s._-]*)?(?:E|Episodio|Cap[ií]tulo|Cap|Ep)[\\s._-]*(\\d{1,4})|(\\d{2,3}))$",
         RegexOption.IGNORE_CASE
     )
 
-    /** Nombre de la serie si el archivo parece un capítulo; si no, null. */
-    fun serie(name: String): String? =
-        SERIE.find(name)?.groupValues?.get(1)?.trim(' ', '.', '-', '_')?.ifEmpty { null }
+    /** Entiende "03 Título - E03", "10 Título [x]", "Título T02E05", "Título - 05". */
+    fun chapter(name: String): Chapter {
+        var s = name.substringBeforeLast('.').replace(Regex("\\[[^\\]]*\\]|\\([^)]*\\)"), " ").trim()
+        var ep: Int? = null
+        var season = 0
+        LEAD.find(s)?.let { ep = it.groupValues[1].toInt(); s = s.substring(it.range.last + 1) }
+        MARK.find(s)?.let {
+            season = it.groupValues[1].toIntOrNull() ?: 0
+            ep = it.groupValues[2].ifEmpty { it.groupValues[3] }.toInt()
+            s = s.substring(0, it.range.first)
+        }
+        val title = s.trim(' ', '.', '-', '_')
+        return Chapter(title, title.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim(), season, ep)
+    }
 
-    /** Número de capítulo al final del nombre, si lo hay. */
-    fun episode(name: String): Int? =
-        Regex("(\\d{1,4})(?:\\s*[\\[(].*)?\\.\\w{2,5}$").find(name)?.groupValues?.get(1)?.toIntOrNull()
+    fun serie(name: String): String? = chapter(name).let { if (it.episode == null || it.title.isEmpty()) null else it.title }
+
+    fun episode(name: String): Int? = chapter(name).episode
+
+    /** Series en el orden en que aparecen; dentro de cada una, por temporada y capítulo. */
+    fun <T> chapterOrder(items: List<T>, name: (T) -> String): List<T> {
+        val info = items.map { it to chapter(name(it)) }
+        val rank = HashMap<String, Int>()
+        info.forEach { if (it.second.key !in rank) rank[it.second.key] = rank.size }
+        return info.sortedWith(compareBy<Pair<T, Chapter>>({ rank[it.second.key] }, { it.second.season }, { it.second.episode ?: 0 }))
+            .map { it.first }
+    }
 
     /** Clave para ordenar "2" antes que "10". */
+    /** Errores que se arreglan solos cuando vuelve la red. */
+    fun transient(error: String): Boolean =
+        listOf("HTTP 4", "MD5", "Sin espacio", "Ese enlace").none { error.startsWith(it) }
+
     fun natural(s: String): String =
         Regex("\\d+").replace(s.lowercase()) { it.value.padStart(12, '0') }
 

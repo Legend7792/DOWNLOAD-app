@@ -69,6 +69,6 @@ object Prefs {
     }
 
     var sort: Int
-        get() = sp().getInt("sort", 0)
+        get() = sp().getInt("sort", 2)
         set(v) { sp().edit().putInt("sort", v).apply() }
 }
